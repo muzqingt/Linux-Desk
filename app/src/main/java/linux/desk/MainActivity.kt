@@ -86,7 +86,9 @@ class MainActivity : Activity() {
     private fun installAndTest(uri: Uri?) {
         try {
             val zip = uri?.let { cacheZip(it) } ?: File(cacheDir, "bootstrap.zip")
-            if (prefixOk() && stamp.exists()) {
+            // Picking a zip always reinstalls; only the no-uri path reuses
+            // an existing prefix.
+            if (uri == null && prefixOk() && stamp.exists()) {
                 log("已安装前缀: $prefix")
             } else {
                 if (!zip.exists()) {
