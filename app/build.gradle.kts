@@ -22,4 +22,6 @@ android {
     kotlinOptions { jvmTarget = "11" }
 }
 
-dependencies { }
+dependencies {
+    implementation(project(":lorie"))
+}

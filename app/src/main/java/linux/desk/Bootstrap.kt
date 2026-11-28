@@ -16,11 +16,12 @@ import java.util.zip.ZipFile
  * (`java.util.zip` does not surface them, so this reads them by hand) —
  * without them `bin/bash` is not executable and symlinks become 2-byte files.
  */
+/** Progress of an install step, for the UI to show. */
+class Progress(val step: String, val done: Int, val total: Int)
+
 object Bootstrap {
     private const val OLD = "/data/data/com.termux"
     private val OLD_BYTES = OLD.toByteArray()
-
-    data class Progress(val step: String, val done: Int, val total: Int)
 
     /** Replaces [OLD] with [newPrefix] in every regular file under [root]. */
     fun rewritePrefix(root: File, newPrefix: String) {

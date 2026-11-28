@@ -63,7 +63,66 @@ class MainActivity : Activity() {
             text = "② 初始化并自检 bash"
             setOnClickListener { io.execute { installAndTest(null) } }
         })
+        root.addView(Button(this).apply {
+            text = "③ 启动 X 桌面（Xlorie）"
+            setOnClickListener { startXDesktop() }
+        })
         setContentView(root)
+    }
+
+    /**
+     * Brings up the bundled X server and its display Activity.
+     *
+     * The X server is `com.termux.x11.CmdEntryPoint` from *our* APK, run under
+     * `app_process` so it gets a clean JVM (no Activity/zygote niceties) — the
+     * same shape Termux:X11 uses, minus the separate loader APK. It finds the
+     * display Activity by broadcasting its binder, so the Activity has to be
+     * up first (or its `pendingConnections` picks the binder up later).
+     */
+    private fun startXDesktop() {
+        val prefixDir = prefix
+        File(prefixDir, "tmp/.X11-unix").mkdirs()
+        home.mkdirs()
+        try {
+            startActivity(
+                Intent().setClassName(packageName, "com.termux.x11.MainActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (t: Throwable) {
+            log("无法打开显示 Activity: $t")
+            return
+        }
+        io.execute {
+            try {
+                val tmp = File(prefixDir, "tmp")
+                val pb = ProcessBuilder(
+                    "/system/bin/app_process",
+                    "-Xnoimage-dex2oat",
+                    "/",
+                    "--nice-name=xdesk-x11",
+                    "com.termux.x11.CmdEntryPoint",
+                    ":0",
+                )
+                pb.environment().apply {
+                    put("CLASSPATH", applicationInfo.sourceDir)
+                    put("PREFIX", prefixDir.absolutePath)
+                    put("TMPDIR", tmp.absolutePath)
+                    put("HOME", home.absolutePath)
+                    put("PATH", "${prefixDir.absolutePath}/bin:/system/bin:/system/xbin")
+                    put("LANG", "C.UTF-8")
+                    remove("LD_PRELOAD")
+                }
+                pb.redirectErrorStream(true)
+                val proc = pb.start()
+                log("app_process 已启动，socket 应出现在 ${tmp}/.X11-unix")
+                proc.inputStream.bufferedReader().forEachLine { line ->
+                    if (line.isNotBlank()) log("x11: $line")
+                }
+                log("X server 退出: rc=${proc.waitFor()}")
+            } catch (t: Throwable) {
+                log("启动 X server 失败: $t")
+            }
+        }
     }
 
     private fun pickZip() {

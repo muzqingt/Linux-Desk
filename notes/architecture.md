@@ -62,6 +62,28 @@ a single exact string replacement.
   (`xlsclients` shows both). So the three pieces do compose.
 - Prefix rewriting: see above.
 
+## Vendored display stack (M2)
+
+`lorie/` is termux-x11's `lorie` module, vendored: 23 Java files
+(`com.termux.x11.*`), its resources and manifest. Two deviations:
+
+- **No C sources.** `LorieView` and `CmdEntryPoint` both
+  `System.loadLibrary("Xlorie")`, i.e. every native piece (X server + lorie
+  compositor) is the prebuilt `libXlorie.so` from `jniLibs/arm64-v8a/`
+  (3.3 MB, NEEDED only `libGLESv2`/`libEGL`/`libandroid` — it uses the phone's
+  own EGL, no libhybris needed).
+- **Hand-written AIDL endpoints.** The IDL compiler is unusable here (the
+  SDK's `aidl` is an x86_64 binary; Termux's package is broken). Both ends of
+  `ICmdEntryInterface`/`IRemoteCmdImterface` live in this APK, so
+  `*.java` replacements implement the same transaction codes; the wire format
+  only has to be self-consistent.
+
+The X server runs as `app_process ... com.termux.x11.CmdEntryPoint :0` with
+`CLASSPATH` pointing at our own APK (Termux:X11 uses a separate loader APK plus
+a signature check; one APK makes that unnecessary). It broadcasts its binder to
+`com.termux.x11.CmdEntryPoint.ACTION_START`, which `LorieApp$Receiver` (from the
+vendored manifest) hands to the display Activity.
+
 ## Milestones
 
 - **M1**: bootstrap the bundled prefix (zip → extract with unix modes →
