@@ -1,0 +1,166 @@
+package linux.desk
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * M1: install a Termux bootstrap zip into this app's own prefix
+ * (`files/usr`), prefix-rewritten for our package name, then prove it by
+ * running `bash` out of it.
+ */
+class MainActivity : Activity() {
+
+    private val io = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var status: TextView
+
+    /**
+     * `/data/data/linux.desk` — deliberately **not** `getDataDir()`, which
+     * returns `/data/user/0/linux.desk` and is two bytes longer. The prefix
+     * rewrite is length-sensitive, and `/data/data/<pkg>` is a symlink to the
+     * same place, so every path we hand to the guest uses this form.
+     */
+    private val dataRoot: File get() = File("/data/data", packageName)
+
+    /** `/data/data/linux.desk/files/usr`, exactly like Termux's layout. */
+    private val prefix: File get() = File(dataRoot, "files/usr")
+    private val home: File get() = File(dataRoot, "files/home")
+
+    /** Written only after a complete extract + rewrite; without it a partial
+     *  install is wiped and redone. */
+    private val stamp: File get() = File(dataRoot, "files/.prefix-ok")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 96, 48, 48)
+        }
+        status = TextView(this).apply {
+            text = initialReport()
+            textSize = 12f
+            setTextIsSelectable(true)
+        }
+        root.addView(ScrollView(this).apply { addView(status) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(Button(this).apply {
+            text = "① 选择 Termux bootstrap zip"
+            setOnClickListener { pickZip() }
+        })
+        root.addView(Button(this).apply {
+            text = "② 初始化并自检 bash"
+            setOnClickListener { io.execute { installAndTest(null) } }
+        })
+        setContentView(root)
+    }
+
+    private fun pickZip() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQ_ZIP)
+    }
+
+    @Deprecated("no AndroidX dependency on purpose")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode != REQ_ZIP || resultCode != RESULT_OK) return
+        io.execute { installAndTest(uri) }
+    }
+
+    private fun installAndTest(uri: Uri?) {
+        try {
+            val zip = uri?.let { cacheZip(it) } ?: File(cacheDir, "bootstrap.zip")
+            if (prefixOk() && stamp.exists()) {
+                log("已安装前缀: $prefix")
+            } else {
+                if (!zip.exists()) {
+                    log("没有 zip，也没有可用前缀。先点 ① 选 bootstrap zip。"); return
+                }
+                // A previous run may have extracted without finishing the
+                // rewrite; the prefix is then unusable, so start clean.
+                if (prefix.exists()) {
+                    log("清理上次未完成的前缀…")
+                    prefix.deleteRecursively()
+                }
+                home.mkdirs()
+                log("解包 ${zip.name} (${zip.length() / 1024 / 1024} MB) → $prefix")
+                var last = 0L
+                Bootstrap.install(zip, prefix, dataRoot.absolutePath) { p ->
+                    if (System.currentTimeMillis() - last > 400) {
+                        last = System.currentTimeMillis()
+                        log("  … ${p.step} (${p.done}/${p.total})")
+                    }
+                }
+                stamp.writeText("ok")
+                log("前缀就绪（${dataRoot.absolutePath}），stamp 已写")
+            }
+            log("--- 自检: 内建命令（不依赖 zip 之外的二进制）")
+            log(run(listOf("${prefix}/bin/bash", "-lc", "echo HELLO-OK; echo PREFIX=\$PREFIX; echo LANG=\$LANG")))
+        } catch (t: Throwable) {
+            log("失败: ${t}\n" + t.stackTraceToString().lines().take(6).joinToString("\n"))
+        }
+    }
+
+    private fun cacheZip(uri: Uri): File {
+        val out = File(cacheDir, "bootstrap.zip")
+        contentResolver.openInputStream(uri)!!.use { input ->
+            out.outputStream().use { input.copyTo(it) }
+        }
+        log("zip 已缓存: ${out.length() / 1024 / 1024} MB")
+        return out
+    }
+
+    private fun prefixOk() = File(prefix, "bin/bash").canExecute() ||
+        File(prefix, "bin/bash").exists()
+
+    private fun run(argv: List<String>): String = try {
+        val pb = ProcessBuilder(argv).redirectErrorStream(true)
+        pb.environment().apply {
+            put("PREFIX", prefix.absolutePath)
+            put("HOME", home.absolutePath)
+            put("TMPDIR", cacheDir.absolutePath)
+            put("LANG", "C.UTF-8")
+            remove("LD_PRELOAD")
+        }
+        val proc = pb.start()
+        val out = proc.inputStream.bufferedReader().readText()
+        val rc = proc.waitFor()
+        "rc=$rc\n$out"
+    } catch (t: Throwable) {
+        "exec 失败: ${t}\n" + t.stackTraceToString().lines().take(4).joinToString("\n")
+    }
+
+    private fun initialReport(): String = buildString {
+        appendLine("package=${packageName}  (必须 10 字符)")
+        appendLine("dataRoot=$dataRoot   ← 重写目标（不是 getDataDir 的 /data/user/0）")
+        appendLine("prefix=$prefix")
+        appendLine("prefix 就绪=${prefixOk() && stamp.exists()}")
+        appendLine("targetSdk=28  ← untrusted_app_29+ 不允许从数据目录 exec")
+        appendLine()
+        appendLine("M1：内置 Termux 用户态 + 等长前缀重写。")
+        appendLine("选一个 Termux bootstrap zip（33MB，来自 termux-packages release），")
+        appendLine("解包到本 app 的数据目录并就地重写 /data/data/com.termux 前缀。")
+    }
+
+    private fun log(s: String) = ui.post {
+        status.append("\n$s")
+    }
+
+    private companion object { const val REQ_ZIP = 1 }
+}

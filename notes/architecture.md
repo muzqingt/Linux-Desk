@@ -1,0 +1,79 @@
+# linux.desk — architecture
+
+A self-contained Android app that turns the phone into a Linux desktop.
+**No dependency on the Termux app or the Termux:X11 app**: both are bundled.
+It coexists with a real Termux install because its package name differs.
+
+## The one hard constraint: the app id must be 10 characters
+
+Termux binaries hard-code
+`--prefix=/data/data/com.termux/files/usr` in `.dynstr`/`.rodata`, in script
+shebangs and in symlink targets. Redoing that for 2000+ packages is not an
+option, so the app rewrites the prefix in place:
+
+```
+/data/data/com.termux   (22 bytes)
+/data/data/linux.desk   (22 bytes)   <- 10-character package name
+```
+
+Same length ⇒ no section offset shifts ⇒ the ELF stays valid. Verified on
+`bin/bash`, `bin/ls`, `bin/apt` from a real bootstrap: size unchanged, section
+headers intact, `com.termux` occurrences drop to 0, and the only form present
+is the full `/data/data/com.termux` path (no bare `com.termux`), so the rule is
+a single exact string replacement.
+
+**Changing the app id later invalidates every rewritten artifact.**
+
+## Two Android facts that shape the app
+
+- **The rewrite target is `/data/data/<pkg>`, not `getDataDir()`.** Modern
+  Android returns `/data/user/0/<pkg>` (two bytes longer), which would break
+  the length-neutral rewrite. `/data/data/<pkg>` is a symlink to the same
+  place, so every path handed to the guest uses that form.
+- **`targetSdk` must stay at 28.** From `untrusted_app_29` on, SELinux no
+  longer allows `execute` on `app_data_file`, so `exec` of a bundled userland
+  fails with `error=13 Permission denied` — a bundled Termux prefix would be
+  dead weight. Termux itself pins 28 for exactly this reason. (Play policy
+  would reject it; this app is sideloaded.)
+
+## Components
+
+| Layer | What | Source |
+| --- | --- | --- |
+| Userland | Termux's bionic prefix (`files/usr`), prefix-rewritten | Termux bootstrap zip (bundled or downloaded once) |
+| Display | `libXlorie.so` (X server + Android surface), runs in-app | built from termux-x11 sources |
+| Guest (optional) | Debian/Ubuntu rootfs via **tawcroot** (fake chroot, systrap) | TAWC's `tawcroot/` (MIT) |
+| UI | One Activity: setup + "start desktop" | this repo |
+
+## Why this shape
+
+- Bundling beats depending: no "install Termux first", no
+  `allow-external-apps`, no cross-app file access (Android's sandbox blocks it
+  anyway — an external app cannot reach Termux's `$PREFIX/tmp/.X11-unix`).
+- The X display must live in the same uid as the clients: Xlorie runs in our
+  process, so the socket is in our data dir and every client we start can
+  reach it.
+
+## Verified on the target device (2026-11-28)
+
+- `tawcroot` (aarch64, bionic) runs an Ubuntu 24.04 rootfs inside Termux:
+  `id` → fake root, `apt-get update` → 38 MB, and an X client started inside it
+  appears on **Termux:X11's** display next to Termux's own XFCE
+  (`xlsclients` shows both). So the three pieces do compose.
+- Prefix rewriting: see above.
+
+## Milestones
+
+- **M1**: bootstrap the bundled prefix (zip → extract with unix modes →
+  rewrite → run `bash -c 'echo ok'` in-app). Proves the foundation.
+- **M2**: Xlorie in-app: Activity + ANativeWindow + EGL + touch/keyboard →
+  one fullscreen X screen; run `xterm` from the prefix.
+- **M3**: desktop session (XFCE from Termux's apt) + CJK (`fonts-noto-cjk`,
+  locale) + IME (Android IME via `InputConnection` → `xterm`/GTK keysyms, or
+  fcitx5 in-guest as fallback).
+- **M4**: optional Debian guest through tawcroot, for apt/glibc packages.
+
+## Disk
+
+A Termux prefix with XFCE is ~2–2.5 GB; a Debian rootfs adds ~1–1.5 GB. The
+device currently has ~4.5 GB free, so M4 must stay optional and purgeable.
