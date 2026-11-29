@@ -34,9 +34,6 @@
 换句话说：**免 root + 比 proot 少一层 ptrace 开销 + rootfs/工具链完全复用 proot 生态**。
 不需要 root 也意味着不用解锁 bootloader、不用 Magisk、不影响保修和 OTA。
 
-> 本仓库没有附带基准数据：作者在 Termux 里做的对比测试因 proot 环境问题（`can't chmod .../proot-*`）未能跑完，不写不可信的数字。
-> 想复现可以对比 `tawcroot -r <rootfs> -- <cmd>` 与 `proot -0 -r <rootfs> <cmd>` 在 `find /usr -type f`、`dpkg -l`、`apt install` 上的耗时。
-
 ## 架构
 
 ```
