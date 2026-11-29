@@ -128,6 +128,13 @@ internal object Guest {
         mkdir -p /root/.config/xfce4
         grep -qs '^TerminalEmulator=' /root/.config/xfce4/helpers.rc 2>/dev/null \
             || printf 'TerminalEmulator=xfce4-terminal\n' >> /root/.config/xfce4/helpers.rc
+        # Edge tiling ("drag to a side = half screen, to the top = maximise") is
+        # off by default in XFCE 4.18. The xfwm4 channel file in the rootfs seeds
+        # it, but a db left behind by an earlier session would win, so set it here.
+        for key in tile_on_move snap_to_border snap_to_windows wrap_windows; do
+            xfconf-query -c xfwm4 -p /general/${'$'}key -n -t bool -s true >/dev/null 2>&1 \
+                || xfconf-query -c xfwm4 -p /general/${'$'}key -t bool -s true >/dev/null 2>&1
+        done
         # The panel places itself wrongly if no window manager is up yet.
         setsid xfsettingsd >/tmp/xfsettingsd.log 2>&1 &
         sleep 1

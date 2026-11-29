@@ -41,7 +41,7 @@ class MainActivity : Activity() {
 
     private companion object {
         /** Version of assets/rootfs.bin; see ensureRootfs(). */
-        const val ROOTFS_VERSION = "2"
+        const val ROOTFS_VERSION = "3"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

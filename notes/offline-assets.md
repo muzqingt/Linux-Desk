@@ -5,7 +5,7 @@ The APK ships everything; nothing is downloaded at runtime.
 | Asset | Size | What it is |
 | --- | --- | --- |
 | `assets/prefix.zip` | 8 MB | Termux bootstrap subset (bash, coreutils, tar, gzip, xkb data, xeyes for smoke tests) — extracted and prefix-rewritten to `/data/data/linux.desk` on first launch |
-| `assets/rootfs.bin` | 440 MB (a gzipped tar despite the name) | Debian bookworm arm64 + XFCE 4.18 (Chinese UI) + Firefox ESR + zh-CN language pack + xfconf + dbus + Noto CJK, tarred with `/root/.config/xfce4/xfconf/xfce-perchannel-xml/{xsettings,xfwm4}.xml` preseeded so the first launch is already at 2x scaling with edge tiling on |
+| `assets/rootfs.bin` | 443 MB (a gzipped tar despite the name) | Debian bookworm arm64 + XFCE 4.18 (Chinese UI) + Firefox ESR + zh-CN language pack + xfconf + dbus + Noto CJK, tarred with `/root/.config/xfce4/xfconf/xfce-perchannel-xml/{xsettings,xfwm4}.xml` preseeded so the first launch is already at 2x scaling with edge tiling on |
 | `assets/tawcroot` | 114 KB | static fake-chroot runtime (from TAWC, MIT) |
 
 Both archives are gitignored (`notes/offline-assets.md` says how to rebuild them).
@@ -26,12 +26,25 @@ tawcroot -r <deb> -- /bin/sh -c \
        dbus-x11 fonts-noto-cjk locales x11-utils \
        firefox-esr firefox-esr-l10n-zh-cn && apt-get clean'
 
-# 3. Chinese desktop: debootstrap leaves every locale commented out, so
-#    locale-gen alone generates nothing but C.utf8.
-sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/' <deb>/etc/locale.gen
-tawcroot -r <deb> -- /bin/sh -c 'locale-gen'
+# 3. Chinese desktop. Two traps here:
+#    * debootstrap leaves every locale commented out in /etc/locale.gen, so
+#      'locale-gen zh_CN.UTF-8' generates nothing but C.utf8;
+#    * locale-gen builds /usr/lib/locale/locale-archive, and tawcroot writes
+#      that file as a dangling 'tawcroot:link:<inode>' symlink, so the locale
+#      data silently never lands in the image.
+#    Use the directory form instead (glibc falls back to /usr/lib/locale/<x>).
+tawcroot -r <deb> -- /bin/sh -c '\''rm -f /usr/lib/locale/locale-archive
+    localedef -i zh_CN -f UTF-8 /usr/lib/locale/zh_CN.utf8'\''
 printf 'LANG=zh_CN.UTF-8\nLANGUAGE=zh_CN:zh\n' > <deb>/etc/default/locale
 # Guest.env() sets the same LANG/LANGUAGE for the session.
+#
+# Translations: XFCE keeps them in the -data/-common packages (thunar-data,
+# libgtk-3-common, libxfce4ui-common, ...), so reinstalling only the binaries
+# leaves the UI English. Find every package whose file list mentions a locale
+# file that is missing, and reinstall those:
+#   for p in $(dpkg-query -W -f='${Package}\n'); do
+#     for f in $(dpkg -L $p | grep ^/usr/share/locale/); do
+#       [ -e $f ] || { echo $p; break; }; done; done | xargs apt-get install -y --reinstall
 
 # 4. 2x UI scaling and edge tiling from the first start
 mkdir -p <deb>/root/.config/xfce4/xfconf/xfce-perchannel-xml
@@ -59,6 +72,20 @@ tar -C <deb> -czf app/src/main/assets/rootfs.bin --exclude=./proc --exclude=./sy
 Reinstalling the XFCE packages with `--reinstall` is what restores
 `/usr/share/locale` after an earlier pack pruned it; without that the UI falls
 back to English even though `LANG=zh_CN.UTF-8` is set.
+
+## `tawcroot:link:` symlinks are broken
+
+An older tawcroot encoded symlinks as `tawcroot:link:<inode>` text. Those are
+dangling once the image is tarred: `perl`, `gunzip`, `uncompress` and the Mesa
+`*_dri.so` links were all dead, which in turn broke `dpkg`/`debconf` (their
+scripts start with `#!/usr/bin/perl`) — `apt` then failed with
+`exec: /usr/share/debconf/frontend: not found`.
+
+Repair, inside the rootfs: delete every such link, then `dpkg --unpack` the
+replacement .debs (`apt-get update` first, and `perl-base` before anything that
+runs a postinst). dpkg itself cannot repair them — its backup step is a
+`link()` on the old path, which follows the dangling symlink and fails with
+`unable to make backup symlink ... Operation not permitted`.
 
 **Bump `ROOTFS_VERSION` in `MainActivity` whenever `rootfs.bin` changes.** An
 installed copy is extracted once and then stamped, so without a bump existing
