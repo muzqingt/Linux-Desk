@@ -3,8 +3,12 @@
 
     <!-- Needed for the guest's loopback D-Bus (TCP) and for apt in the guest. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- /sdcard for the guest; targetSdk 28 keeps the legacy all-files behaviour. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
 
     <application
+        android:requestLegacyExternalStorage="true"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"

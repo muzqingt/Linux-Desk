@@ -37,12 +37,37 @@ internal object Guest {
         return out
     }
 
-    fun binds(prefix: File): List<String> = listOf(
-        "/dev:/dev",
-        "/proc:/proc",
-        "/sys:/sys",
-        "${prefix.absolutePath}/tmp/.X11-unix:/tmp/.X11-unix",
-    )
+    /** Where the guest sees Android's shared storage. */
+    fun androidStorage(): String {
+        // /storage/emulated/0 is FUSE and needs the storage permission; the app's
+        // own external directory always works, so fall back to it.
+        val shared = File("/storage/emulated/0")
+        return if (shared.canRead()) shared.absolutePath
+        else "/storage/emulated/0/Android/data/linux.desk"
+    }
+
+    /**
+     * Android inside the guest: /system + /apex + /linkerconfig are what the bionic
+     * `am`, `pm`, `input`, `screencap`, `settings`… need, and /sdcard is the shared
+     * storage. Everything is skipped when the source is missing, so this stays
+     * safe on other ROMs.
+     */
+    fun binds(prefix: File, rootfs: File): List<String> {
+        val list = mutableListOf(
+            "/dev:/dev",
+            "/proc:/proc",
+            "/sys:/sys",
+            "${prefix.absolutePath}/tmp/.X11-unix:/tmp/.X11-unix",
+        )
+        for (dir in listOf("system", "apex", "linkerconfig", "product", "system_ext", "vendor", "odm")) {
+            if (File("/$dir").exists() && File(rootfs, dir).isDirectory)
+                list += "/$dir:/$dir"
+        }
+        val storage = androidStorage()
+        if (File(storage).isDirectory)
+            list += "$storage:/sdcard"
+        return list
+    }
 
     fun args(binary: File, rootfs: File, binds: List<String>, argv: List<String>): List<String> {
         val cmd = mutableListOf(binary.absolutePath, "-r", rootfs.absolutePath)
@@ -53,7 +78,9 @@ internal object Guest {
     }
 
     fun env(): Map<String, String> = mapOf(
-        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        // /system/bin last: `am`, `input`, `screencap`, `settings` live there, and
+        // keeping it behind the Linux paths means `ls`/`sh`/`tar` stay Debian's.
+        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin",
         "HOME" to "/root",
         "TERM" to "xterm-256color",
         "DISPLAY" to ":0",
@@ -95,9 +122,16 @@ internal object Guest {
         export XDG_CONFIG_DIRS=/etc/xdg
         export XDG_DATA_DIRS=/usr/local/share:/usr/share
         [ -s /etc/machine-id ] || dbus-uuidgen > /etc/machine-id 2>/dev/null || true
-        pkill -x xfce4-panel 2>/dev/null || true
-        pkill -x xfconfd 2>/dev/null || true
-        pkill -x dbus-daemon 2>/dev/null || true
+        # A previous session may still be running (the app process can die while
+        # its children live on), so stop everything this script ever starts.
+        for name in xfce4-panel xfdesktop xfwm4 xfsettingsd xfconfd dbus-daemon \
+                    wrapper-2.0 xfce4-terminal thunar xfce4-appfinder firefox-esr \
+                    xfce4-notifyd xfce4-power-manager xfce4-clipman xfce4-screenshooter; do
+            pkill -9 -x "{D}name" 2>/dev/null || true
+        done
+        # Kill the previous session shell too, if it is still around.
+        [ -s /tmp/xdesk-session.pid ] && kill -9 "${'$'}(cat /tmp/xdesk-session.pid)" 2>/dev/null || true
+        echo ${'$'}${'$'} > /tmp/xdesk-session.pid
         sleep 1
         setsid dbus-daemon --config-file=/tmp/tawc-session.conf --nopidfile --nofork >/tmp/dbus.log 2>&1 &
         sleep 1
@@ -163,6 +197,7 @@ internal object Guest {
             done
         ) &
         sleep 2
+        echo "guest /sdcard: $(ls /sdcard 2>&1 | wc -l) 项$([ -w /sdcard ] && echo '（可写）' || echo '（只读）')"
         echo "平铺: tile_on_move=${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1) wrap_windows=${'$'}(xfconf-query -c xfwm4 -p /general/wrap_windows 2>&1)"
         # --disable-wm-check: show the desktop even if the WM is late or died.
         setsid xfdesktop --disable-wm-check >/tmp/xfdesktop.log 2>&1 &

@@ -40,6 +40,8 @@ class MainActivity : Activity() {
     private val guestRootfs: File get() = Guest.rootfsDir(dataRoot)
     private val prefixStamp: File get() = File(dataRoot, "files/.prefix-ok")
     private val rootfsStamp: File get() = File(dataRoot, "files/.rootfs-ok")
+    private val x11PidFile: File get() = File(dataRoot, "files/x11.pid")
+    private val sessionPidFile: File get() = File(guestRootfs, "tmp/xdesk-session.pid")
 
     private companion object {
         /** Version of assets/rootfs.bin; see ensureRootfs(). */
@@ -76,12 +78,24 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(buttons)
         setContentView(root)
+        val wanted = arrayOf(
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        )
+        if (wanted.any {
+                checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            }
+        ) {
+            requestPermissions(wanted, 7)
+        }
         io.execute { boot() }
     }
 
     /** Extract (first run only), then bring up display and desktop. */
     private fun boot() {
         try {
+            killRecordedPid(x11PidFile, "X 服务器")
+            killRecordedPid(sessionPidFile, "会话")
             killStaleProcesses()
             ensurePrefix()
             ensureRootfs()
@@ -90,6 +104,8 @@ class MainActivity : Activity() {
                 if (generation != bootGeneration) return
                 if (attempt > 0) {
                     log("— 第 ${attempt + 1} 次尝试 —")
+                    killRecordedPid(sessionPidFile, "会话")
+                    killRecordedPid(x11PidFile, "X 服务器")
                     killStaleProcesses()
                     Thread.sleep(800)
                 }
@@ -204,6 +220,7 @@ class MainActivity : Activity() {
             val isGuest = cwd.startsWith(rootPath) || cmdline.contains(rootPath)
             if (isX11 || isGuest) stale += pid
         }
+        log("自检: /proc 可见 ${File("/proc").list()?.count { it.toIntOrNull() != null } ?: -1} 个进程")
         if (stale.isEmpty()) return
         log("清理上次的残留进程 ${stale.size} 个")
         stale.take(6).forEach { pid ->
@@ -222,8 +239,24 @@ class MainActivity : Activity() {
 
     /** A previous run may hold the display: replace our own child and drop the
      *  socket/lock so the new server can bind. */
+    /** Kills the pid recorded by a previous run. Enumerating /proc is not
+     *  reliable here (SELinux hides other processes from untrusted_app), so the
+     *  pids we started are remembered instead. */
+    private fun shellQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
+    private fun killRecordedPid(file: File, what: String) {
+        val pid = runCatching { file.readText().trim().toInt() }.getOrNull() ?: return
+        file.delete()
+        if (pid <= 0) return
+        // No /proc probing: this domain only sees its own processes, so stat on
+        // another pid simply fails and the kill would be skipped.
+        log("清理上次的$what（pid $pid）")
+        runCatching { android.os.Process.sendSignal(pid, 9) }
+    }
+
+
     private fun startDisplay(): Boolean {
-        // The app process can outlive its task, so an old display window may still
+        // The app process can outlive its task        // The app process can outlive its task, so an old display window may still
         // be alive with a native context pointing at the X server we just killed:
         // startActivity would only bring that black window forward.
         // Must run on the main thread: the first touch of that class runs its
@@ -247,9 +280,17 @@ class MainActivity : Activity() {
             )
         }
         val tmp = File(prefix, "tmp")
-        val pb = ProcessBuilder(
+        // Wrapped in sh so the pid can be recorded for the next launch: Java's
+        // Process.pid() is not available on this SDK level, and enumerating /proc
+        // is unreliable from the app's SELinux domain.
+        val x11Args = listOf(
             "/system/bin/app_process", "-Xnoimage-dex2oat", "/",
             "--nice-name=xdesk-x11", "com.termux.x11.CmdEntryPoint", ":0",
+        )
+        val pb = ProcessBuilder(
+            "/system/bin/sh", "-c",
+            "echo $$ > ${shellQuote(x11PidFile.absolutePath)}; exec " +
+                x11Args.joinToString(" ") { shellQuote(it) },
         )
         pb.environment().apply {
             put("CLASSPATH", applicationInfo.sourceDir)
@@ -285,14 +326,40 @@ class MainActivity : Activity() {
         return false
     }
 
+    /** Tells us, from the app's own (untrusted_app) SELinux domain, whether the
+     *  guest will see Android's shared storage. */
+    private fun logStorageState() {
+        for (path in listOf(
+            "/storage/emulated/0/Download/.xd-probe",
+            "/storage/emulated/0/Android/data/$packageName/.xd-probe",
+            "/storage/emulated/0/.xd-probe",
+        )) {
+            val f = File(path)
+            val ok = runCatching {
+                f.parentFile?.mkdirs()
+                f.writeText("x")
+                f.delete()
+                "写成功"
+            }.getOrElse { "写失败: ${it.javaClass.simpleName} ${it.message}" }
+            log("存储 $path: $ok")
+        }
+        val mgr = android.os.Environment.isExternalStorageManager()
+        log("所有文件访问权限: $mgr")
+    }
+
+
     private fun startSession() {
+        logStorageState()
+        // Bind targets have to exist inside the rootfs.
+        for (dir in listOf("system", "apex", "linkerconfig", "product", "system_ext", "vendor", "odm", "sdcard"))
+            File(guestRootfs, dir).mkdirs()
         val tmp = File(guestRootfs, "tmp").apply { mkdirs() }
         File(tmp, "tawc-session.conf").writeText(Guest.busConf())
         val argv = mutableListOf("/usr/bin/env", "-i")
         Guest.env().forEach { (k, v) -> argv += "$k=$v" }
         argv += listOf("/bin/sh", "-c", Guest.SESSION_SH)
         File(prefix, "tmp/.X11-unix").mkdirs()
-        val cmd = Guest.args(Guest.binary(this, dataRoot), guestRootfs, Guest.binds(prefix), argv)
+        val cmd = Guest.args(Guest.binary(this, dataRoot), guestRootfs, Guest.binds(prefix, guestRootfs), argv)
         val pb = ProcessBuilder(cmd).directory(guestRootfs).redirectErrorStream(true)
         pb.environment()["TMPDIR"] = File(prefix, "tmp").apply { mkdirs() }.absolutePath
         pb.environment().remove("LD_PRELOAD")
