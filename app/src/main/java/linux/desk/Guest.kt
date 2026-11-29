@@ -140,6 +140,14 @@ internal object Guest {
         sleep 1
         setsid xfwm4 >/tmp/xfwm4.log 2>&1 &
         sleep 2
+        # xfwm4 4.18.0 (Debian bookworm) ignores tile_on_move as it finds it at
+        # startup: the tiling state is only wired up when the setting *changes*
+        # while the window manager runs, which is why toggling it by hand in
+        # xfwm4-settings is what makes edge tiling work. Toggle it here.
+        xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s false >/dev/null 2>&1
+        sleep 1
+        xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s true >/dev/null 2>&1
+        sleep 1
         setsid xfdesktop >/tmp/xfdesktop.log 2>&1 &
         sleep 1
         setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
