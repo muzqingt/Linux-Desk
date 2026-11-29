@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A desktop window with a terminal prompt inside: the app is "a Linux
+     desktop on Android". Kept to strokes on a 108dp grid so it stays legible
+     at 48dp; the content sits inside the 66dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- window frame -->
+    <path
+        android:pathData="M30,34 h48 a6,6 0 0 1 6,6 v28 a6,6 0 0 1 -6,6 h-48 a6,6 0 0 1 -6,-6 v-28 a6,6 0 0 1 6,-6 z"
+        android:strokeColor="#4FC3F7"
+        android:strokeWidth="4"
+        android:fillColor="#00000000" />
+    <!-- titlebar -->
+    <path
+        android:pathData="M24,46 h60"
+        android:strokeColor="#4FC3F7"
+        android:strokeWidth="3"
+        android:strokeAlpha="0.7" />
+    <path android:pathData="M32,40 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
+        android:fillColor="#4FC3F7" android:fillAlpha="0.7" />
+    <path android:pathData="M40,40 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
+        android:fillColor="#4FC3F7" android:fillAlpha="0.7" />
+    <!-- prompt  >_  -->
+    <path
+        android:pathData="M36,56 l8,7 l-8,7"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M50,70 h12"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+</vector>

@@ -99,6 +99,18 @@ vendored manifest) hands to the display Activity.
 | No snap packages in the guest | `snapd`'s postinst needs `CAP_SETFCAP` (real root) and a running systemd; it fails and leaves dpkg half-configured. Ubuntu 24.04's `chromium`/`firefox` are snap transitional packages, so a `no-snap.pref` pin is installed and native browsers (`epiphany-browser`, `falkon`, `qutebrowser`) are the options — or a Debian rootfs, where both are real debs. |
 | `xfce4-session` is not used | Its children do not come up in this environment; the components are started directly, and the shell lives on `sleep infinity` because X resets when the last client goes. |
 
+## One launcher icon
+
+The vendored `lorie` module's own manifest declares `MAIN`/`LAUNCHER` (and
+`SECONDARY_HOME`) on `com.termux.x11.MainActivity`, so the merged manifest
+shipped two launcher entries. That Activity is started explicitly by class name,
+so the filters are removed in `lorie/src/main/AndroidManifest.xml`; `aapt2 dump
+badging` then reports a single `launchable-activity: linux.desk.MainActivity`.
+
+The app icon is a vector (adaptive icon for API 26+, `layer-list` fallback for
+24–25): a desktop window with a `>_` prompt, `#1B1B22` background and `#4FC3F7`
+frame.
+
 ## Milestones
 
 - **M1**: bootstrap the bundled prefix (zip → extract with unix modes →
