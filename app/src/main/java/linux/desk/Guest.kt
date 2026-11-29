@@ -128,44 +128,25 @@ internal object Guest {
         mkdir -p /root/.config/xfce4
         grep -qs '^TerminalEmulator=' /root/.config/xfce4/helpers.rc 2>/dev/null \
             || printf 'TerminalEmulator=xfce4-terminal\n' >> /root/.config/xfce4/helpers.rc
-        # Edge tiling ("drag to a side = half screen, to the top = maximise") is
-        # off by default in XFCE 4.18. The xfwm4 channel file in the rootfs seeds
-        # it, but a db left behind by an earlier session would win, so set it here.
-        for key in tile_on_move snap_to_border snap_to_windows wrap_windows; do
-            xfconf-query -c xfwm4 -p /general/${'$'}key -n -t bool -s true >/dev/null 2>&1 \
-                || xfconf-query -c xfwm4 -p /general/${'$'}key -t bool -s true >/dev/null 2>&1
-        done
+        # Edge tiling ("drag to a side = half screen, to the top = maximise").
+        # Two settings decide it: xfwm4's clientMoveTile() gives up when
+        # /general/wrap_windows is set — and XFCE 4.18 ships wrap_windows as TRUE
+        # (dragging a window to the edge switches workspace), which is why tiling
+        # looks unavailable out of the box. Turn wrapping off, tiling on.
+        setxfwm() {
+            xfconf-query -c xfwm4 -p "/general/${'$'}1" -n -t bool -s "${'$'}2" >/dev/null 2>&1 \
+                || xfconf-query -c xfwm4 -p "/general/${'$'}1" -t bool -s "${'$'}2" >/dev/null 2>&1
+        }
+        setxfwm tile_on_move true
+        setxfwm snap_to_border true
+        setxfwm snap_to_windows true
+        setxfwm wrap_windows false
         # The panel places itself wrongly if no window manager is up yet.
         setsid xfsettingsd >/tmp/xfsettingsd.log 2>&1 &
         sleep 1
         setsid xfwm4 >/tmp/xfwm4.log 2>&1 &
         sleep 2
-        # xfwm4 4.18.0 only wires edge tiling up when tile_on_move changes while
-        # it is running, so flip it here — well after it manages windows — and
-        # keep the whole exchange, errors included, in /root/xdesk-tile.log.
-        (
-            sleep 8
-            log=/root/xdesk-tile.log
-            {
-                echo "bus=${'$'}DBUS_SESSION_BUS_ADDRESS"
-                echo "channel before: ${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1)"
-                for v in false true; do
-                    echo "--- set ${'$'}v (create)"
-                    xfconf-query -c xfwm4 -p /general/tile_on_move -n -t bool -s "${'$'}v" 2>&1
-                    echo "--- set ${'$'}v (update)"
-                    xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s "${'$'}v" 2>&1
-                    sleep 2
-                    echo "channel now: ${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1)"
-                done
-                echo "--- xfconf-query --version: ${'$'}(xfconf-query --version 2>&1 | head -1)"
-                echo "--- xfwm4: ${'$'}(pgrep -ax xfwm4 | tr '\n' ';')"
-                echo "--- xfconfd: ${'$'}(pgrep -ax xfconfd | tr '\n' ';')"
-                echo "--- wm: ${'$'}(xprop -root _NET_SUPPORTING_WM_CHECK 2>&1 | head -1)"
-                echo "--- config file: ${'$'}(grep -c tile_on_move /root/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>&1)"
-                echo "--- config value: ${'$'}(grep -o 'tile_on_move[^/]*' /root/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>&1 | head -1)"
-            } > "${'$'}log" 2>&1
-            cat "${'$'}log"
-        ) &
+        echo "平铺: tile_on_move=${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1) wrap_windows=${'$'}(xfconf-query -c xfwm4 -p /general/wrap_windows 2>&1)"
         setsid xfdesktop >/tmp/xfdesktop.log 2>&1 &
         sleep 1
         setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
