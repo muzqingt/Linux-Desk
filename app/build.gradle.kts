@@ -15,6 +15,11 @@ android {
         versionCode = 1
         versionName = "0.1"
     }
+    androidResources {
+        // The rootfs and prefix are already compressed archives; re-compressing
+        // them only burns build time and disk.
+        noCompress += listOf("gz", "zip")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
