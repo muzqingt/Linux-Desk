@@ -93,7 +93,12 @@ vendored manifest) hands to the display Activity.
 - **M3**: desktop session (XFCE from Termux's apt) + CJK (`fonts-noto-cjk`,
   locale) + IME (Android IME via `InputConnection` → `xterm`/GTK keysyms, or
   fcitx5 in-guest as fallback).
-- **M4**: optional Debian guest through tawcroot, for apt/glibc packages.
+- **M3 (B path, in progress)**: Debian guest through **tawcroot** — Ubuntu base
+  rootfs downloaded once, extracted with the prefix's own `tar`, XFCE + fcitx5
+  installed with apt, session started as the tawcroot child of this app. The
+  guest's X clients reach the compositor through the bind
+  `<prefix>/tmp/.X11-unix → /tmp/.X11-unix`, and its session bus is TCP +
+  `DBUS_COOKIE_SHA1` (fake root breaks unix SCM_CREDENTIALS).
 
 ## Disk
 
