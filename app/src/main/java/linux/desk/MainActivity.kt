@@ -265,6 +265,13 @@ class MainActivity : Activity() {
             f.parentFile?.mkdirs()
             f.appendText(line + "\n")
         }
+        // Mirror into the guest so the desktop itself can show it: the guest is
+        // chrooted into the rootfs and cannot read the app's private directory.
+        runCatching {
+            val f = File(guestRootfs, "root/xdesk.log")
+            f.parentFile?.mkdirs()
+            f.appendText(line + "\n")
+        }
         ui.post {
             status.append("\n$s")
             scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
