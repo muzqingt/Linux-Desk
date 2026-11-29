@@ -32,6 +32,13 @@ class MainActivity : Activity() {
     private var audioThread: Thread? = null
     /** Tail of the X server output, dumped when it fails to come up. */
     private val x11Tail = ArrayDeque<String>()
+    /** A boot() is already running; the button must not start a second one. */
+    @Volatile private var booting = false
+    /**
+     * We already bounced the user into the live desktop from this Activity
+     * instance. Reset in onPause, i.e. as soon as we are no longer visible.
+     */
+    @Volatile private var handedOff = false
 
     /**
      * `/data/data/linux.desk` — deliberately not `getDataDir()`, which returns
@@ -74,7 +81,7 @@ class MainActivity : Activity() {
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         buttons.addView(Button(this).apply {
             text = "启动桌面"
-            setOnClickListener { io.execute { boot() } }
+            setOnClickListener { startBoot() }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // The desktop may never come up when this is needed, so the log has to be
         // exportable from here: SAF needs no storage permission.
@@ -94,7 +101,60 @@ class MainActivity : Activity() {
         ) {
             requestPermissions(wanted, 7)
         }
-        io.execute { boot() }
+        if (!resumeLiveSession()) startBoot()
+    }
+
+    /**
+     * Pressing the launcher icon while the desktop is already running used to
+     * start a second boot, which killed and restarted the whole session. The
+     * display lives in its own task (singleInstance + its own taskAffinity), so
+     * coming back from the launcher only brings this status page forward: send
+     * the user to the window that is already running instead.
+     */
+    override fun onResume() {
+        super.onResume()
+        resumeLiveSession()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        resumeLiveSession()
+    }
+
+    override fun onPause() {
+        handedOff = false
+        super.onPause()
+    }
+
+    private fun startBoot() {
+        if (booting) return
+        booting = true
+        io.execute {
+            try {
+                boot()
+            } finally {
+                booting = false
+            }
+        }
+    }
+
+    /**
+     * True when a live X window was found and brought to the front. Must run on
+     * the main thread: DisplayWindows touches the display Activity class, whose
+     * static initialiser creates a Handler.
+     */
+    private fun resumeLiveSession(): Boolean {
+        if (handedOff) return false
+        val live = runCatching { com.termux.x11.DisplayWindows.connected() }.getOrDefault(0)
+        if (live <= 0) return false
+        handedOff = true
+        log("桌面已在运行，切回已有窗口")
+        return runCatching {
+            startActivity(
+                Intent().setClassName(packageName, "com.termux.x11.MainActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }.onFailure { handedOff = false }.isSuccess
     }
 
     /** Extract (first run only), then bring up display and desktop. */
