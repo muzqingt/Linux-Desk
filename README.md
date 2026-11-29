@@ -1,0 +1,68 @@
+# Linux Desk
+
+把一台安卓手机变成完整的 **Debian Linux 桌面**：一个完全自包含的 APK，不依赖 Termux app，
+首次启动不需要网络（rootfs、X 服务器、音频桥全部内置）。
+
+![screenshot](docs/screenshot.jpg)
+
+## 特性
+
+- **Debian bookworm + XFCE 4.18**，中文界面，预装 Firefox ESR（中文语言包）
+- **完全离线**：`rootfs.bin` / `prefix.zip` / `tawcroot` 全部打进 APK，运行时不下载任何东西
+- **独立包名 `linux.desk`**：与 Termux 共存互不影响，termux 的二进制前缀在安装时原地改写
+- **X11 桌面**：vendored termux-x11 的 `libXlorie` 作为根ful X 服务器（`app_process` 启动）
+- **2× 整体缩放**（`Gdk/WindowScalingFactor=2`）与 2× 鼠标指针
+- **窗口贴边平铺**（拖到左右边缘半屏、拖到顶端最大化）
+- **音频**：guest 内 PulseAudio → pipe sink → app 侧 AudioTrack（Firefox/paplay 可直接出声）
+- **Android 存储映射**：`/sdcard` 直接挂进 guest，Thunar / Firefox 可读写手机文件
+- **蓝牙键盘 / 快捷键条**，粘滞按键有看门狗兜底
+
+## 架构
+
+```
+┌─ linux.desk (app 进程, bionic) ─────────────────────────┐
+│  MainActivity: 解包 assets → 启动 X 服务器 → 启动会话     │
+│  AudioTrack 桥 ← /tmp/xd-audio (FIFO) ← PulseAudio       │
+└──────────┬──────────────────────────────┬────────────────┘
+           │ app_process                  │ tawcroot (fake chroot)
+   libXlorie X server (:0)        Debian bookworm guest
+                                  xfwm4 / xfdesktop / xfce4-panel / Firefox
+```
+
+- `app/` — 启动器、资产解包（`Bootstrap`）、会话环境（`Guest`）
+- `lorie/` — vendored termux-x11 Java 层 + 预编译 `libXlorie.so`
+- `app/src/main/assets/tawcroot` — 静态 fake-chroot 运行时（来自 TAWC, MIT）
+- `notes/` — 架构笔记与踩坑记录，**动手前先读**：
+  - [`notes/architecture.md`](notes/architecture.md) — 设计、约束与已知坑（DBus 必须走 TCP+ANONYMOUS、
+    xfwm4 的 GLX vblank 崩溃、`wrap_windows` 会挡住贴边平铺、沙箱里 `/proc` 不可见等）
+  - [`notes/offline-assets.md`](notes/offline-assets.md) — rootfs / prefix 的重建配方
+
+## 构建
+
+需要 Android SDK（compileSdk 36）与 JDK 17+。两个大资产不入库，构建前需要先准备好：
+
+| 资产 | 大小 | 内容 |
+| --- | --- | --- |
+| `app/src/main/assets/rootfs.bin` | 443 MB | Debian bookworm arm64 + XFCE + Firefox ESR + zh_CN locale |
+| `app/src/main/assets/prefix.zip` | 8 MB | Termux bootstrap 子集（bash/tar/gzip/xkb 数据） |
+
+生成方法见 [`notes/offline-assets.md`](notes/offline-assets.md)。然后：
+
+```sh
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+> `compressDebugAssets` 需要更大堆内存：`-Dorg.gradle.jvmargs=-Xmx3g`。
+
+## 运行
+
+打开 app → 自动解包（首次约几分钟）→ 出桌面。蓝牙键盘直接可用；
+底部快捷键条提供 ESC/CTRL/ALT/方向键等。
+
+## 许可证
+
+- 本项目以 [GPL-3.0](LICENSE) 发布：`lorie/` 基于 [termux-x11](https://github.com/termux/termux-x11)（GPL-3.0），
+  与 app 同进程链接，故整体须遵循 GPL-3.0。
+- `tawcroot` 来自 [TAWC](https://github.com/phie/tawc)（MIT）。
+- `rootfs.bin` 内含 Debian 与 Firefox ESR，遵循其各自的发行条款，不在本仓库分发。
