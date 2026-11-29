@@ -39,6 +39,11 @@ class MainActivity : Activity() {
     private val prefixStamp: File get() = File(dataRoot, "files/.prefix-ok")
     private val rootfsStamp: File get() = File(dataRoot, "files/.rootfs-ok")
 
+    private companion object {
+        /** Version of assets/rootfs.bin; see ensureRootfs(). */
+        const val ROOTFS_VERSION = "2"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
@@ -86,10 +91,15 @@ class MainActivity : Activity() {
     }
 
     private fun ensureRootfs() {
-        if (File(guestRootfs, "bin/sh").exists() && rootfsStamp.exists()) {
+        // Bump whenever assets/rootfs.bin changes: an installed copy is extracted
+        // only once, so without this the old image would stay forever.
+        val stamp = rootfsStamp.takeIf { it.exists() }?.readText()?.trim()
+        if (File(guestRootfs, "bin/sh").exists() && stamp == ROOTFS_VERSION) {
             log("根文件系统就绪")
             return
         }
+        if (stamp != null)
+            log("根文件系统有新版本（${stamp} → $ROOTFS_VERSION），重新解包")
         log("解包 Debian 桌面根文件系统（约 1.3 GB，需要几分钟）…")
         guestRootfs.deleteRecursively()
         guestRootfs.mkdirs()
@@ -109,7 +119,7 @@ class MainActivity : Activity() {
         val rc = proc.waitFor()
         reader.join()
         if (rc != 0) throw IllegalStateException("tar 解包失败 rc=$rc")
-        rootfsStamp.writeText("ok")
+        rootfsStamp.writeText(ROOTFS_VERSION)
         log("根文件系统就绪（${guestRootfs}）")
     }
 

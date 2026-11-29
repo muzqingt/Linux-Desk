@@ -57,7 +57,10 @@ internal object Guest {
         "HOME" to "/root",
         "TERM" to "xterm-256color",
         "DISPLAY" to ":0",
-        "LANG" to "C.UTF-8",
+        // Debian's zh_CN locale is generated in the image, so the desktop comes
+        // up in Chinese; LANGUAGE lets gettext fall back to plain "zh".
+        "LANG" to "zh_CN.UTF-8",
+        "LANGUAGE" to "zh_CN:zh",
         "TMPDIR" to "/tmp",
         "XKB_CONFIG_ROOT" to "/usr/share/X11/xkb",
         // The pointer is drawn by the X server, so GTK's 2x scale factor does
