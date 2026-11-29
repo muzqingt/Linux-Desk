@@ -21,6 +21,7 @@ import com.termux.x11.MainActivity;
 
 import java.util.List;
 import java.util.Set;
+import java.util.HashMap;
 import java.util.TreeSet;
 
 /**
@@ -94,6 +95,9 @@ public final class InputEventSender {
             mInjector.sendKeyEvent(0, key, false);
         mPressedKeys.clear();
         mPressedTextKeys.clear();
+        for (Runnable sentinel : mKeySentinels.values())
+            handler.removeCallbacks(sentinel);
+        mKeySentinels.clear();
     }
 
     public void releaseStuckModifiers(int eventMetaState) {
@@ -122,6 +126,39 @@ public final class InputEventSender {
             mLockKeysState = state;
             mInjector.sendLockKeysState(state);
         }
+    }
+
+    /**
+     * A hardware key whose release never arrives stays pressed in the guest, and the X
+     * server then autorepeats it until some other key is pressed — an arrow key that
+     * "sticks". Android keeps sending ACTION_DOWN with repeatCount &gt; 0 for as long as a
+     * key is really held, so a pressed key that has carried no event for this long is not
+     * held any more and its release is synthesised. Longer than the usual 500 ms
+     * auto-repeat start delay so that holding a key still behaves normally.
+     */
+    private static final long KEY_RELEASE_TIMEOUT_MS = 700;
+    private final HashMap<Integer, Runnable> mKeySentinels = new HashMap<>();
+
+    private void armKeySentinel(final int keyCode) {
+        Runnable previous = mKeySentinels.remove(keyCode);
+        if (previous != null)
+            handler.removeCallbacks(previous);
+
+        Runnable sentinel = () -> {
+            mKeySentinels.remove(keyCode);
+            if (mPressedKeys.remove(keyCode)) {
+                android.util.Log.d("KeyEvent", "No key-up for " + keyCode + ", releasing it");
+                mInjector.sendKeyEvent(0, keyCode, false);
+            }
+        };
+        mKeySentinels.put(keyCode, sentinel);
+        handler.postDelayed(sentinel, KEY_RELEASE_TIMEOUT_MS);
+    }
+
+    private void disarmKeySentinel(int keyCode) {
+        Runnable sentinel = mKeySentinels.remove(keyCode);
+        if (sentinel != null)
+            handler.removeCallbacks(sentinel);
     }
 
     private static final long CLICK_RELEASE_DELAY_MS = 30;
@@ -332,13 +369,19 @@ public final class InputEventSender {
         // Ignoring Android's autorepeat.
         // But some weird IMEs (or firmwares) send first event with repeatCount=1 (not 0)
         // Probably related to preceding event with FLAG_CANCELLED flag
-        if (e.getRepeatCount() > 0 && mPressedKeys.contains(keyCode))
+        if (e.getRepeatCount() > 0 && mPressedKeys.contains(keyCode)) {
+            // Still physically held: keep the sentinel from firing.
+            armKeySentinel(keyCode);
             return true;
+        }
 
-        if (pressed)
+        if (pressed) {
             mPressedKeys.add(keyCode);
-        else
+            armKeySentinel(keyCode);
+        } else {
             mPressedKeys.remove(keyCode);
+            disarmKeySentinel(keyCode);
+        }
 
         if (keyCode == KEYCODE_ESCAPE && !pressed && e.hasNoModifiers())
             mActivity.setCapturingEnabled(false);
