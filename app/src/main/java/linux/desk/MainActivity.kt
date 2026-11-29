@@ -142,6 +142,13 @@ class MainActivity : Activity() {
             // libXlorie probes dirname(TMPDIR)/usr/share/X11/xkb (a chroot
             // assumption) and then com.termux paths; point it at ours.
             put("XKB_CONFIG_ROOT", "${prefix.absolutePath}/share/xkeyboard-config-2")
+            // The pointer is drawn by the X server, which is a bionic process
+            // outside the guest: it cannot see the guest's /usr/share/icons, so
+            // it fell back to the (unscalable, tiny) core cursor. Point
+            // libXcursor at the guest's theme tree and ask for a 2x size.
+            put("XCURSOR_PATH", "${guestRootfs.absolutePath}/usr/share/icons")
+            put("XCURSOR_THEME", "Adwaita")
+            put("XCURSOR_SIZE", "48")
             remove("LD_PRELOAD")
         }
         pb.redirectErrorStream(true)

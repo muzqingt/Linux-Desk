@@ -60,6 +60,11 @@ internal object Guest {
         "LANG" to "C.UTF-8",
         "TMPDIR" to "/tmp",
         "XKB_CONFIG_ROOT" to "/usr/share/X11/xkb",
+        // The pointer is drawn by the X server, so GTK's 2x scale factor does
+        // not touch it: it stays at Xcursor's 24 px default, i.e. half size on
+        // a 2x desktop.
+        "XCURSOR_THEME" to "Adwaita",
+        "XCURSOR_SIZE" to "48",
     )
 
     /** Session bus config: TCP + ANONYMOUS, deliberately (see the class doc).
@@ -100,6 +105,12 @@ internal object Guest {
             [ -x "${'$'}cand" ] && { setsid "${'$'}cand" >/tmp/xfconfd.log 2>&1 & break; }
         done
         sleep 1
+        # 2x cursor: the pointer is server-drawn, so it needs its own size knob.
+        xfconf-query -c xsettings -p /Gtk/CursorThemeName -n -t string -s Adwaita >/dev/null 2>&1 \
+            || xfconf-query -c xsettings -p /Gtk/CursorThemeName -t string -s Adwaita >/dev/null 2>&1
+        xfconf-query -c xsettings -p /Gtk/CursorThemeSize -n -t int -s 48 >/dev/null 2>&1 \
+            || xfconf-query -c xsettings -p /Gtk/CursorThemeSize -t int -s 48 >/dev/null 2>&1
+        printf 'Xcursor.size: 48\nXcursor.theme: Adwaita\n' | xrdb -merge >/dev/null 2>&1 || true
         # The panel places itself wrongly if no window manager is up yet.
         setsid xfsettingsd >/tmp/xfsettingsd.log 2>&1 &
         sleep 1
@@ -109,6 +120,10 @@ internal object Guest {
         sleep 1
         setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
         sleep 2
+        # Ship the desktop with a terminal open: the panel's default layout has
+        # no launcher, so an empty desktop would have no way to start anything.
+        command -v xfce4-terminal >/dev/null 2>&1 && setsid xfce4-terminal >/tmp/terminal.log 2>&1 &
+        sleep 1
         echo "桌面已启动"
         sleep infinity
     """.trimIndent()
