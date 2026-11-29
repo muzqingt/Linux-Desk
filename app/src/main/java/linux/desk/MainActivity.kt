@@ -26,6 +26,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var scroller: ScrollView
     private var x11Process: Process? = null
+    /** Tail of the X server output, dumped when it fails to come up. */
+    private val x11Tail = ArrayDeque<String>()
 
     /**
      * `/data/data/linux.desk` — deliberately not `getDataDir()`, which returns
@@ -67,8 +69,21 @@ class MainActivity : Activity() {
             killStaleProcesses()
             ensurePrefix()
             ensureRootfs()
-            startDisplay()
-            startSession()
+            repeat(2) { attempt ->
+                if (attempt > 0) {
+                    log("重试第 $attempt 次：先清理上一次启动留下的进程")
+                    killStaleProcesses()
+                    Thread.sleep(500)
+                }
+                if (!startDisplay()) return@repeat
+                val started = System.currentTimeMillis()
+                startSession()
+                // The X server resets when its last client disconnects, so a session
+                // that dies immediately takes the display down with it.
+                val lived = System.currentTimeMillis() - started
+                log("会话存活 ${lived / 1000}s")
+                if (lived > 20_000) return
+            }
         } catch (t: Throwable) {
             log("失败: ${t.message}")
             log(t.stackTraceToString().lines().take(4).joinToString("\n"))
@@ -153,16 +168,23 @@ class MainActivity : Activity() {
         }
         if (stale.isEmpty()) return
         log("清理上次的残留进程 ${stale.size} 个")
+        stale.take(6).forEach { pid ->
+            val again = runCatching { File("/proc/$pid/cmdline").readText().replace('\u0000', ' ').trim() }
+                .getOrDefault("")
+            log("  $pid ${again.take(70)}")
+        }
         stale.forEach { runCatching { android.os.Process.sendSignal(it, 9) } }
-        repeat(40) { i ->
+        repeat(40) {
             if (stale.none { File("/proc/$it").exists() }) return@repeat
             Thread.sleep(50)
         }
+        val survived = stale.filter { File("/proc/$it").exists() }
+        if (survived.isNotEmpty()) log("警告：${survived.size} 个进程杀不掉：$survived")
     }
 
     /** A previous run may hold the display: replace our own child and drop the
      *  socket/lock so the new server can bind. */
-    private fun startDisplay() {
+    private fun startDisplay(): Boolean {
         val x11Dir = File(prefix, "tmp/.X11-unix").apply { mkdirs() }
         x11Process?.let { runCatching { it.destroy() } }
         x11Process = null
@@ -205,10 +227,12 @@ class MainActivity : Activity() {
         // Wait for the listening socket before starting clients.
         val socket = File(x11Dir, "X0")
         repeat(60) {
-            if (socket.exists()) return
+            if (socket.exists()) return true
             Thread.sleep(100)
         }
-        log("显示器启动失败：${socket} 未出现（X 服务器日志见上）")
+        log("显示器启动失败：${socket} 未出现")
+        log("X 服务器最后输出：\n" + x11Tail.joinToString("\n"))
+        return false
     }
 
     private fun startSession() {
