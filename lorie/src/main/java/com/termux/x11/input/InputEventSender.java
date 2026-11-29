@@ -134,12 +134,17 @@ public final class InputEventSender {
      * "sticks". Android keeps sending ACTION_DOWN with repeatCount &gt; 0 for as long as a
      * key is really held, so a pressed key that has carried no event for this long is not
      * held any more and its release is synthesised. Longer than the usual 500 ms
-     * auto-repeat start delay so that holding a key still behaves normally.
+     * delay, so holding an arrow key can briefly cut out; that is preferable to a runaway key.
      */
-    private static final long KEY_RELEASE_TIMEOUT_MS = 700;
+    private static final long KEY_RELEASE_TIMEOUT_MS = 100;
     private final HashMap<Integer, Runnable> mKeySentinels = new HashMap<>();
 
     private void armKeySentinel(final int keyCode) {
+        // Modifiers are left alone: they are held for long stretches by design and a lost
+        // modifier release is already repaired by releaseStuckModifiers().
+        if (KeyEvent.isModifierKey(keyCode))
+            return;
+
         Runnable previous = mKeySentinels.remove(keyCode);
         if (previous != null)
             handler.removeCallbacks(previous);
