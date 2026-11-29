@@ -99,6 +99,21 @@ vendored manifest) hands to the display Activity.
 | No snap packages in the guest | `snapd`'s postinst needs `CAP_SETFCAP` (real root) and a running systemd; it fails and leaves dpkg half-configured. Ubuntu 24.04's `chromium`/`firefox` are snap transitional packages, so a `no-snap.pref` pin is installed and native browsers (`epiphany-browser`, `falkon`, `qutebrowser`) are the options — or a Debian rootfs, where both are real debs. |
 | `xfce4-session` is not used | Its children do not come up in this environment; the components are started directly, and the shell lives on `sleep infinity` because X resets when the last client goes. |
 
+## Guest details that need a line of setup
+
+- `x-terminal-emulator` is a Debian **alternatives** symlink. `xfce4-terminal`
+  is installed but nothing registers it, so XFCE's terminal buttons (panel
+  launcher, Thunar "Open Terminal", appfinder) fail with "Failed to execute
+  child process /usr/bin/x-terminal-emulator". The session registers it via
+  `update-alternatives` (plain symlink as fallback) and writes
+  `~/.config/xfce4/helpers.rc` (`TerminalEmulator=xfce4-terminal`), which is the
+  other place exo looks.
+- The pointer is drawn by the X server, which runs as a bionic process outside
+  the guest and cannot see the guest's `/usr/share/icons`: libXcursor falls back
+  to the unscalable core cursor. `XCURSOR_PATH/XCURSOR_THEME/XCURSOR_SIZE` are
+  set in the X server's own environment (path = `<rootfs>/usr/share/icons`,
+  size 48 = 2x of 24).
+
 ## One launcher icon
 
 The vendored `lorie` module's own manifest declares `MAIN`/`LAUNCHER` (and

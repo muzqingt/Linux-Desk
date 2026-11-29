@@ -111,6 +111,20 @@ internal object Guest {
         xfconf-query -c xsettings -p /Gtk/CursorThemeSize -n -t int -s 48 >/dev/null 2>&1 \
             || xfconf-query -c xsettings -p /Gtk/CursorThemeSize -t int -s 48 >/dev/null 2>&1
         printf 'Xcursor.size: 48\nXcursor.theme: Adwaita\n' | xrdb -merge >/dev/null 2>&1 || true
+        # XFCE's terminal buttons (panel launcher, Thunar "Open Terminal",
+        # xfce4-appfinder) run `x-terminal-emulator`, a Debian alternatives
+        # symlink. xfce4-terminal is installed but nothing registered it, so the
+        # buttons failed with "Failed to execute child process
+        # /usr/bin/x-terminal-emulator (No such file or directory)".
+        if [ ! -x /usr/bin/x-terminal-emulator ]; then
+            update-alternatives --install /usr/bin/x-terminal-emulator \
+                x-terminal-emulator /usr/bin/xfce4-terminal 100 >/dev/null 2>&1 \
+                || ln -sf /usr/bin/xfce4-terminal /usr/bin/x-terminal-emulator
+        fi
+        # exo's helper config is the other place XFCE looks the terminal up.
+        mkdir -p /root/.config/xfce4
+        grep -qs '^TerminalEmulator=' /root/.config/xfce4/helpers.rc 2>/dev/null \
+            || printf 'TerminalEmulator=xfce4-terminal\n' >> /root/.config/xfce4/helpers.rc
         # The panel places itself wrongly if no window manager is up yet.
         setsid xfsettingsd >/tmp/xfsettingsd.log 2>&1 &
         sleep 1
@@ -120,10 +134,6 @@ internal object Guest {
         sleep 1
         setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
         sleep 2
-        # Ship the desktop with a terminal open: the panel's default layout has
-        # no launcher, so an empty desktop would have no way to start anything.
-        command -v xfce4-terminal >/dev/null 2>&1 && setsid xfce4-terminal >/tmp/terminal.log 2>&1 &
-        sleep 1
         echo "桌面已启动"
         sleep infinity
     """.trimIndent()
