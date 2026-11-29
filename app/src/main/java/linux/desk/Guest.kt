@@ -111,6 +111,10 @@ internal object Guest {
         xfconf-query -c xsettings -p /Gtk/CursorThemeSize -n -t int -s 48 >/dev/null 2>&1 \
             || xfconf-query -c xsettings -p /Gtk/CursorThemeSize -t int -s 48 >/dev/null 2>&1
         printf 'Xcursor.size: 48\nXcursor.theme: Adwaita\n' | xrdb -merge >/dev/null 2>&1 || true
+        # Long-press repeats are produced by the extra-keys bar itself, so the X
+        # server's own autorepeat only adds a failure mode: one key release the
+        # server misses and the arrow repeats until another key is pressed.
+        xset -r >/dev/null 2>&1 || true
         # XFCE's terminal buttons (panel launcher, Thunar "Open Terminal",
         # xfce4-appfinder) run `x-terminal-emulator`, a Debian alternatives
         # symlink. xfce4-terminal is installed but nothing registered it, so the

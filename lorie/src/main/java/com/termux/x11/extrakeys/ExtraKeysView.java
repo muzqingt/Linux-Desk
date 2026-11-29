@@ -479,8 +479,16 @@ public final class ExtraKeysView extends GridLayout {
         if (mRepetitiveKeys.contains(buttonInfo.key)) {
             // Auto repeat key if long pressed until ACTION_UP stops it by calling stopScheduledExecutors.
             // Currently, only one (last) repeat key can run at a time. Old ones are stopped.
-            mScheduledExecutor = Executors.newSingleThreadScheduledExecutor();
-            mScheduledExecutor.scheduleWithFixedDelay(() -> {
+            //
+            // linux.desk: shutdownNow() cannot interrupt a task that is already running, so a
+            // task scheduled by a previous press could keep firing after the finger was lifted
+            // — the guest then sees a long run of key presses (an arrow that "sticks"). The task
+            // therefore compares itself against the live executor and bails out when superseded.
+            final java.util.concurrent.ScheduledExecutorService executor =
+                    Executors.newSingleThreadScheduledExecutor();
+            mScheduledExecutor = executor;
+            executor.scheduleWithFixedDelay(() -> {
+                if (mScheduledExecutor != executor) return;
                 mLongPressCount++;
                 onExtraKeyButtonClick(view, buttonInfo, button);
             }, mLongPressTimeout, mLongPressRepeatDelay, TimeUnit.MILLISECONDS);
@@ -499,9 +507,12 @@ public final class ExtraKeysView extends GridLayout {
     }
 
     public void stopScheduledExecutors() {
-        if (mScheduledExecutor != null) {
-            mScheduledExecutor.shutdownNow();
-            mScheduledExecutor = null;
+        // Null first: the repeating task checks this field and must see the
+        // stop even if it is currently running.
+        java.util.concurrent.ScheduledExecutorService executor = mScheduledExecutor;
+        mScheduledExecutor = null;
+        if (executor != null) {
+            executor.shutdownNow();
         }
 
         if (mSpecialButtonsLongHoldRunnable != null && mHandler != null) {
