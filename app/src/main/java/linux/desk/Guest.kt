@@ -103,6 +103,12 @@ internal object Guest {
         mkdir -p /etc/apt/preferences.d
         printf 'Package: snapd\nPin: release a=*\nPin-Priority: -10\n' \
             > /etc/apt/preferences.d/no-snap.pref
+        # A half-configured snapd (from the earlier failed attempt) makes every
+        # apt call exit 100, because apt retries configuring pending packages
+        # first. Purge it; the pin below keeps it out afterwards.
+        pkill -x snapd 2>/dev/null || true
+        dpkg --purge --force-all snapd >/dev/null 2>&1 || true
+        apt-get -f install -y >/dev/null 2>&1 || true
         apt-get update
         # Install *with* Recommends: Debian/Ubuntu put parts of the desktop
         # there (the xfconf daemon, themes, icon caches). Skipping them gives a
@@ -111,7 +117,8 @@ internal object Guest {
         apt-get install -y \
             xfce4 xfce4-terminal xfce4-panel xfwm4 xfdesktop4 xfce4-settings \
             xfce4-session xfconf xfce4-goodies \
-            dbus dbus-x11 fcitx5 fcitx5-chinese-addons fonts-noto-cjk \
+            dbus dbus-x11 \
+            fonts-noto-cjk \
             locales x11-utils dbus-x11
         locale-gen zh_CN.UTF-8 || true
         echo "guest install done"
@@ -130,6 +137,15 @@ internal object Guest {
      *    (observed both here and in a Termux-side spike).
      *  - `sleep infinity` keeps the shell (and with it the clients) alive; the
      *    X server resets as soon as its last client disconnects.
+     */
+    /**
+     * Session script.
+     *
+     *  Scaling is the one knob: `Gdk/WindowScalingFactor = 2` makes GTK3 scale
+     *  the whole UI (icons, padding, text, and the panel, whose height is in
+     *  logical pixels) instead of only fonts — X11's `/Xft/DPI` cannot do that.
+     *  The cost is halved logical real estate: the X screen is 1400x936, so the
+     *  desktop lays out as 700x468.
      */
     val SESSION_SH: String = """
         cd /
@@ -152,8 +168,9 @@ internal object Guest {
             [ -x "${'$'}cand" ] && { setsid "${'$'}cand" >/tmp/xfconfd.log 2>&1 & break; }
         done
         sleep 1
-        export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
-        command -v fcitx5 >/dev/null 2>&1 && setsid fcitx5 -d >/tmp/fcitx5.log 2>&1 &
+        # 2x UI scaling, published to X clients through XSETTINGS by xfsettingsd.
+        xfconf-query -c xsettings -p /Gdk/WindowScalingFactor -n -t int -s 2 >/dev/null 2>&1 \
+            || xfconf-query -c xsettings -p /Gdk/WindowScalingFactor -t int -s 2 >/dev/null 2>&1
         # Staggered: the panel places itself wrongly if no WM is up yet.
         setsid xfsettingsd >/tmp/xfsettingsd.log 2>&1 &
         sleep 1
@@ -163,7 +180,7 @@ internal object Guest {
         sleep 1
         setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
         sleep 2
-        echo "桌面已启动（组件日志在 /tmp/{xfwm4,xfdesktop,xfce4-panel}.log）"
+        echo "桌面已启动（2x 缩放）"
         sleep infinity
     """.trimIndent()
 }
