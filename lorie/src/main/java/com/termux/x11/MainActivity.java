@@ -99,6 +99,7 @@ public class MainActivity extends AppCompatActivity {
     FrameLayout frm;
     TouchInputHandler mInputHandler;
     protected ICmdEntryInterface service = null;
+    private InputEventSender mInputEventSender;
     public TermuxX11ExtraKeys mExtraKeys;
     private DisplayManager displayManager;
     private boolean showIMEWhileExternalConnected = true;
@@ -332,7 +333,8 @@ public class MainActivity extends AppCompatActivity {
         LorieView lorieView = findViewById(R.id.lorieView);
         View lorieParent = (View) lorieView.getParent();
 
-        mInputHandler = new TouchInputHandler(this, new InputEventSender(this, lorieView));
+        mInputEventSender = new InputEventSender(this, lorieView);
+        mInputHandler = new TouchInputHandler(this, mInputEventSender);
         mLorieKeyListener = (v, k, e) -> {
             InputDevice dev = e.getDevice();
             boolean result = mInputHandler.sendKeyEvent(e);
@@ -894,6 +896,8 @@ public class MainActivity extends AppCompatActivity {
         handler.removeCallbacks(serverWatchdog);
         findViewById(R.id.no_server_signal).setVisibility(View.GONE);
         orientationListener.disable();
+        if (mInputEventSender != null)
+            mInputEventSender.releaseAllPressedKeys();
         super.onPause();
 
         app.onActivityPaused();
@@ -1070,6 +1074,10 @@ public class MainActivity extends AppCompatActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         KeyInterceptor.recheck();
+        // Hardware (Bluetooth) keyboards deliver their key-up to whichever window
+        // has focus; the key would stay held in the guest otherwise.
+        if (!hasFocus && mInputEventSender != null)
+            mInputEventSender.releaseAllPressedKeys();
 
         // The system bars come back when the window loses focus.
         if (hasFocus && !redirected) {

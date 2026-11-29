@@ -86,6 +86,16 @@ public final class InputEventSender {
      * Entries are removed from mPressedKeys before the corresponding sendKeyEvent call to prevent
      * re-entrant invocations from attempting a double-release.
      */
+    /** Releases every key this sender believes is held. Called when the
+     *  Activity loses window focus or pauses: a key whose up event goes to
+     *  another window would otherwise stay pressed in the guest. */
+    public void releaseAllPressedKeys() {
+        for (Integer key : mPressedKeys.toArray(new Integer[0]))
+            mInjector.sendKeyEvent(0, key, false);
+        mPressedKeys.clear();
+        mPressedTextKeys.clear();
+    }
+
     public void releaseStuckModifiers(int eventMetaState) {
         for (int[] mod : MODIFIER_KEYS) {
             if ((eventMetaState & mod[0]) == 0) {
@@ -242,7 +252,13 @@ public final class InputEventSender {
             syncLockKeysState(e.getMetaState());
 
         if ((e.getFlags() & KeyEvent.FLAG_CANCELED) == KeyEvent.FLAG_CANCELED) {
-            android.util.Log.d("KeyEvent", "We've got key event with FLAG_CANCELED, it will not be consumed. Details: " + e);
+            // linux.desk: a cancelled up never gets a matching down delivered, so
+            // the guest would keep the key held (an arrow that "sticks" and
+            // repeats until another key is pressed). Release it instead.
+            android.util.Log.d("KeyEvent", "Cancelled key event, releasing. Details: " + e);
+            mPressedTextKeys.remove(keyCode);
+            if (mPressedKeys.remove(keyCode))
+                mInjector.sendKeyEvent(0, keyCode, false);
             return true;
         }
 
