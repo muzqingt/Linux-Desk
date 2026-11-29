@@ -198,6 +198,12 @@ public class MainActivity extends AppCompatActivity {
         return result;
     }
 
+    /** linux.desk: true when this window's X view is talking to a live server. */
+    public boolean isDisplayConnected() {
+        LorieView v = getLorieView();
+        return v != null && v.connected();
+    }
+
     private void showDisplaysDialog() {
         Set<String> tagSet = new TreeSet<>();
         for (Map.Entry<String, WeakReference<MainActivity>> e : instances.entrySet()) {

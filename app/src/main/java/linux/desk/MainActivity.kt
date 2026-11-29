@@ -94,6 +94,13 @@ class MainActivity : Activity() {
                     Thread.sleep(500)
                 }
                 if (!startDisplay()) return@repeat
+                Thread {
+                    Thread.sleep(15_000)
+                    val windows = runCatching { com.termux.x11.DisplayWindows.connected() }
+                        .getOrDefault(-1)
+                    if (windows > 0) log("显示已连接（$windows 个窗口）")
+                    else log("警告：X 视图没有连上服务器，画面会是黑的（windows=$windows）")
+                }.start()
                 val started = System.currentTimeMillis()
                 startSession()
                 // The X server resets when its last client disconnects, so a session
@@ -203,6 +210,11 @@ class MainActivity : Activity() {
     /** A previous run may hold the display: replace our own child and drop the
      *  socket/lock so the new server can bind. */
     private fun startDisplay(): Boolean {
+        // The app process can outlive its task, so an old display window may still
+        // be alive with a native context pointing at the X server we just killed:
+        // startActivity would only bring that black window forward.
+        runCatching { com.termux.x11.DisplayWindows.finishAll() }
+        Thread.sleep(400)
         val x11Dir = File(prefix, "tmp/.X11-unix").apply { mkdirs() }
         x11Process?.let { runCatching { it.destroy() } }
         x11Process = null
