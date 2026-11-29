@@ -55,10 +55,18 @@ class MainActivity : Activity() {
         status = TextView(this).apply { textSize = 13f; setTextIsSelectable(true) }
         scroller = ScrollView(this).apply { addView(status) }
         root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(Button(this).apply {
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.addView(Button(this).apply {
             text = "启动桌面"
             setOnClickListener { io.execute { boot() } }
-        })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // The desktop may never come up when this is needed, so the log has to be
+        // exportable from here: SAF needs no storage permission.
+        buttons.addView(Button(this).apply {
+            text = "导出日志"
+            setOnClickListener { exportLog() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(buttons)
         setContentView(root)
         io.execute { boot() }
     }
@@ -251,6 +259,32 @@ class MainActivity : Activity() {
             if (line.isNotBlank() && !line.startsWith("+")) log(line)
         }
         log("会话已结束 rc=${proc.waitFor()}")
+    }
+
+    private val exportLogRequest = 1
+
+    private fun exportLog() {
+        runCatching {
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE, "xdesk.log"),
+                exportLogRequest,
+            )
+        }.onFailure { log("无法打开文件选择器: ${it.message}") }
+    }
+
+    @Deprecated("Activity#onActivityResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != exportLogRequest || resultCode != RESULT_OK) return
+        val target = data?.data ?: return
+        val text = runCatching { File(dataRoot, "files/xdesk.log").readText() }.getOrDefault("")
+        val ok = runCatching {
+            contentResolver.openOutputStream(target)?.use { it.write(text.toByteArray()) }
+        }
+        log(if (ok.isSuccess) "日志已导出（${text.lines().size} 行）" else "导出失败: ${ok.exceptionOrNull()?.message}")
     }
 
     override fun onDestroy() {
