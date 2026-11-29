@@ -12,10 +12,9 @@ import java.io.File
  * Wine — next to the bundled bionic prefix.
  *
  * Two environment facts are load-bearing:
- *  - The session bus is **TCP with `DBUS_COOKIE_SHA1`** (see [busConf]): the
- *    fake root makes `getuid()`/`getpid()` disagree with the kernel, so GLib's
- *    explicit `SCM_CREDENTIALS` send on a unix socket fails with EPERM and
- *    every GTK app dies in xfconf/GSettings init.
+ *  - The session bus is **TCP with ANONYMOUS auth** (see [busConf]): the fake
+ *    root makes any client that sends `SCM_CREDENTIALS` fail with EPERM, so
+ *    nothing may authenticate by credentials. See notes/architecture.md.
  *  - The compositor's X socket is bound into the guest at `/tmp/.X11-unix`,
  *    the path libxcb hard-codes for `DISPLAY=:0`.
  */
@@ -69,16 +68,25 @@ internal object Guest {
         "XKB_CONFIG_ROOT" to "/usr/share/X11/xkb",
     )
 
-    /** Session bus config: TCP + cookie auth (see the class doc). */
+    /** Session bus config: **TCP + ANONYMOUS**, deliberately.
+     *
+     *  tawcroot's fake root makes any client that sends `SCM_CREDENTIALS` fail
+     *  with EPERM, which rules out EXTERNAL (unix sockets) and makes libdbus
+     *  pick EXTERNAL on TCP too if it is offered. ANONYMOUS never sends
+     *  credentials, and the listener is bound to loopback inside the app's own
+     *  network namespace, so the exposure is a single-user local bus.
+     */
     fun busConf(): String = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
   <type>session</type>
   <listen>tcp:host=127.0.0.1,port=$BUS_PORT</listen>
-  <auth>DBUS_COOKIE_SHA1</auth>
+  <auth>ANONYMOUS</auth>
+  <allow_anonymous/>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
     <allow eavesdrop="true"/>
     <allow own="*"/>
+    <allow receive_sender="*" eavesdrop="true"/>
   </policy>
 </busconfig>
 """
@@ -88,31 +96,66 @@ internal object Guest {
         set -e
         cd /
         apt-get update
-        apt-get install -y --no-install-recommends \
+        # Install *with* Recommends: Debian/Ubuntu put parts of the desktop
+        # there (the xfconf daemon, themes, icon caches). Skipping them gives a
+        # desktop that runs but cannot read or store its own settings — the
+        # panel then falls back to a bare 280x50 bar.
+        apt-get install -y \
             xfce4 xfce4-terminal xfce4-panel xfwm4 xfdesktop4 xfce4-settings \
-            dbus dbus-x11 fcitx5 fcitx5-chinese-addons fonts-noto-cjk locales \
-            x11-utils
+            xfce4-session xfconf xfce4-goodies \
+            dbus dbus-x11 fcitx5 fcitx5-chinese-addons fonts-noto-cjk \
+            locales x11-utils dbus-x11
         locale-gen zh_CN.UTF-8 || true
         echo "guest install done"
     """.trimIndent()
 
-    /** Session: session bus, input method, then XFCE.
+    /** Session: session bus, input method, then the XFCE components.
      *
-     *  The bus config is written by the Kotlin side (`/tmp/tawc-session.conf` in
-     *  the rootfs) rather than with a heredoc: a heredoc terminator inside a
-     *  Kotlin raw string loses to indentation, sh then swallows the rest of the
-     *  script as heredoc body and exits 0 having done nothing. */
+     *  Deliberate choices:
+     *  - The bus config is written by the Kotlin side; a heredoc here loses to
+     *    the indentation of a Kotlin raw string and sh then eats the script.
+     *  - dbus-daemon is started unconditionally: `pgrep -f tawc-session.conf`
+     *    matches the script's own text, so a guard silently skipped it and
+     *    xfce4-session died with "no bus".
+     *  - The components are started directly instead of through
+     *    `xfce4-session`, whose children do not come up in this environment
+     *    (observed both here and in a Termux-side spike).
+     *  - `sleep infinity` keeps the shell (and with it the clients) alive; the
+     *    X server resets as soon as its last client disconnects.
+     */
     val SESSION_SH: String = """
-        set -x
         cd /
-        echo "== session start"
-        ls -l /tmp/.X11-unix/ 2>&1
-        pgrep -f tawc-session.conf >/dev/null 2>&1 || setsid dbus-daemon --config-file=/tmp/tawc-session.conf --nopidfile --nofork >/tmp/dbus.log 2>&1 &
+        export XDG_CONFIG_DIRS=/etc/xdg
+        export XDG_DATA_DIRS=/usr/local/share:/usr/share
+        # An empty machine-id stops dbus from starting at all.
+        [ -s /etc/machine-id ] || dbus-uuidgen > /etc/machine-id 2>/dev/null || true
+        # Fresh session: drop what a previous run left behind.
+        pkill -x xfce4-panel 2>/dev/null || true
+        pkill -x xfconfd 2>/dev/null || true
+        pkill -x dbus-daemon 2>/dev/null || true
+        sleep 1
+        setsid dbus-daemon --config-file=/tmp/tawc-session.conf --nopidfile --nofork >/tmp/dbus.log 2>&1 &
         sleep 1
         export DBUS_SESSION_BUS_ADDRESS=tcp:host=127.0.0.1,port=$BUS_PORT
+        # xfconfd is not on PATH (Ubuntu keeps it under /usr/lib/<triplet>), and
+        # without it the panel cannot read or store its own layout. It accepts
+        # only --version/--backends/--daemon; no flag keeps it in front.
+        for cand in /usr/libexec/xfconfd /usr/lib/*/xfce4/xfconf/xfconfd /usr/bin/xfconfd; do
+            [ -x "${'$'}cand" ] && { setsid "${'$'}cand" >/tmp/xfconfd.log 2>&1 & break; }
+        done
+        sleep 1
         export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
         command -v fcitx5 >/dev/null 2>&1 && setsid fcitx5 -d >/tmp/fcitx5.log 2>&1 &
-        echo "== starting xfce4-session"
-        exec startxfce4
+        # Staggered: the panel places itself wrongly if no WM is up yet.
+        setsid xfsettingsd >/tmp/xfsettingsd.log 2>&1 &
+        sleep 1
+        setsid xfwm4 >/tmp/xfwm4.log 2>&1 &
+        sleep 2
+        setsid xfdesktop >/tmp/xfdesktop.log 2>&1 &
+        sleep 1
+        setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
+        sleep 2
+        echo "桌面已启动（组件日志在 /tmp/{xfwm4,xfdesktop,xfce4-panel}.log）"
+        sleep infinity
     """.trimIndent()
 }

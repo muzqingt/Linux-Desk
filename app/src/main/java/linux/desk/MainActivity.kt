@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
     private lateinit var scroller: ScrollView
+    private var x11Process: Process? = null
     private lateinit var command: android.widget.EditText
 
     /**
@@ -112,8 +113,17 @@ class MainActivity : Activity() {
      */
     private fun startXDesktop() {
         val prefixDir = prefix
-        File(prefixDir, "tmp/.X11-unix").mkdirs()
+        val x11Dir = File(prefixDir, "tmp/.X11-unix").apply { mkdirs() }
         home.mkdirs()
+        // A previous run may still hold the display: replace our own child and
+        // drop the socket/lock files so the new server can bind.
+        x11Process?.let { proc ->
+            runCatching { proc.destroy() }
+            log("已停止上一次的 X server")
+        }
+        x11Process = null
+        File(x11Dir, "X0").delete()
+        File(prefixDir, "tmp/.X0-lock").delete()
         try {
             startActivity(
                 Intent().setClassName(packageName, "com.termux.x11.MainActivity")
@@ -150,6 +160,7 @@ class MainActivity : Activity() {
                 }
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
+                x11Process = proc
                 log("app_process 已启动，socket 应出现在 ${tmp}/.X11-unix")
                 proc.inputStream.bufferedReader().forEachLine { line ->
                     if (line.isNotBlank()) log("x11: $line")
@@ -268,10 +279,24 @@ class MainActivity : Activity() {
     private fun writeGuestBusConf(rootfs: File) {
         val tmp = File(rootfs, "tmp").apply { mkdirs() }
         File(tmp, "tawc-session.conf").writeText(Guest.busConf())
+        // Let XFCE own its own configuration. A hand-seeded panel layout was
+        // never picked up (the channel reported "contains no properties" and
+        // the panel fell back to a 280x50 default), so the seeded file is
+        // removed: xfce4-panel's own first-run dialog then asks for a default
+        // configuration, which is the mature, upstream-supported path.
+        val panel = File(rootfs, "root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml")
+        if (panel.exists() && panel.readText().contains("applicationsmenu")) {
+            panel.delete()
+            log("已删除之前预设的面板配置，改由 xfce4-panel 自己生成")
+        }
     }
 
     /** Runs [script] inside the guest with `sh -c`, streaming its output. */
     private fun runGuest(script: String) {
+        // tawcroot refuses to start when a bind source is missing (rc=93), and
+        // a freshly installed prefix has no tmp/.X11-unix until the display
+        // starts. Creating it keeps apt runs and sessions independent of that.
+        File(prefix, "tmp/.X11-unix").mkdirs()
         val binds = Guest.binds(prefix)
         val binary = Guest.binary(this, dataRoot)
         val argv = mutableListOf("/usr/bin/env", "-i")

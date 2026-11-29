@@ -84,6 +84,18 @@ a signature check; one APK makes that unnecessary). It broadcasts its binder to
 `com.termux.x11.CmdEntryPoint.ACTION_START`, which `LorieApp$Receiver` (from the
 vendored manifest) hands to the display Activity.
 
+## Hard-won environment facts (verify before "simplifying")
+
+| Fact | Why it matters |
+| --- | --- |
+| `targetSdk` must be **28** | `untrusted_app_29+` may not `exec` from its own data dir (`error=13`), so a bundled userland would be dead weight. Termux pins 28 for the same reason. |
+| The rewrite target is `/data/data/<pkg>`, not `getDataDir()` | `getDataDir()` returns `/data/user/0/<pkg>`, two bytes longer — the length-neutral prefix rewrite then cannot work. |
+| The guest session bus is **TCP + ANONYMOUS** | tawcroot's fake root makes `SCM_CREDENTIALS` fail with EPERM, so EXTERNAL (unix) breaks GLib clients and libdbus picks EXTERNAL on TCP if offered. ANONYMOUS sends no credentials; binding to loopback inside the app's netns is the trade. |
+| `xfconfd` is not on `PATH` and has only `--version/--backends/--daemon` | Passing `--debug` makes it exit instantly; without the daemon the panel reports "channel contains no properties", "Failed to store the number of panels" and falls back to a 280x50 bar. |
+| Install XFCE **with** Recommends | `xfconf` (the daemon), themes and icon caches live there; `--no-install-recommends` yields a desktop that cannot read or store its own settings. |
+| Never `pgrep/pkill -f <pattern>` with a pattern that appears in the script | It matches the script's own `sh -c` argument: `pgrep` skipped starting dbus, `pkill` killed the session (rc=143). |
+| `xfce4-session` is not used | Its children do not come up in this environment; the components are started directly, and the shell lives on `sleep infinity` because X resets when the last client goes. |
+
 ## Milestones
 
 - **M1**: bootstrap the bundled prefix (zip → extract with unix modes →
