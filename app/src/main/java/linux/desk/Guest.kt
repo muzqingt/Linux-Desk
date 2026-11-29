@@ -141,13 +141,27 @@ internal object Guest {
         setsid xfwm4 >/tmp/xfwm4.log 2>&1 &
         sleep 2
         # xfwm4 4.18.0 (Debian bookworm) ignores tile_on_move as it finds it at
-        # startup: the tiling state is only wired up when the setting *changes*
-        # while the window manager runs, which is why toggling it by hand in
-        # xfwm4-settings is what makes edge tiling work. Toggle it here.
-        xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s false >/dev/null 2>&1
-        sleep 1
-        xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s true >/dev/null 2>&1
-        sleep 1
+        # startup: edge tiling only works once the value *changes* while the
+        # window manager is already running, which is why flipping it by hand in
+        # xfwm4-tweaks-settings is what makes it work. Do that here, late enough
+        # that xfwm4 is managing windows and subscribed to the channel.
+        (
+            sleep 8
+            for _ in 1 2; do
+                xfconf-query -c xfwm4 -p /general/tile_on_move -n -t bool -s false >/dev/null 2>&1 \
+                    || xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s false
+                sleep 2
+                xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s true >/dev/null 2>&1
+                sleep 2
+            done
+            {
+                echo "tile_on_move=${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1)"
+                echo "xfwm4_pids=${'$'}(pgrep -x xfwm4 | tr '\n' ' ')"
+                echo "wm_check=${'$'}(xprop -root _NET_SUPPORTING_WM_CHECK 2>&1 | head -1)"
+                echo "xfconfd=${'$'}(pgrep -x xfconfd | tr '\n' ' ')"
+            } > /root/xdesk-tile.log 2>&1
+            cat /root/xdesk-tile.log
+        ) &
         setsid xfdesktop >/tmp/xfdesktop.log 2>&1 &
         sleep 1
         setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
