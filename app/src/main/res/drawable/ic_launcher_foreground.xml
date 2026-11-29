@@ -1,38 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A desktop window with a terminal prompt inside: the app is "a Linux
-     desktop on Android". Kept to strokes on a 108dp grid so it stays legible
-     at 48dp; the content sits inside the 66dp adaptive-icon safe zone. -->
+<!-- A terminal window: solid cyan body, darker titlebar with two dots, and a
+     bold ">_" inside. All fills/strokes are thick on purpose — line art turned
+     to mush at launcher sizes. Geometry stays inside the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- window frame -->
+    <!-- window body -->
     <path
-        android:pathData="M30,34 h48 a6,6 0 0 1 6,6 v28 a6,6 0 0 1 -6,6 h-48 a6,6 0 0 1 -6,-6 v-28 a6,6 0 0 1 6,-6 z"
-        android:strokeColor="#4FC3F7"
-        android:strokeWidth="4"
-        android:fillColor="#00000000" />
+        android:pathData="M38,28 h32 a12,12 0 0 1 12,12 v28 a12,12 0 0 1 -12,12 h-32 a12,12 0 0 1 -12,-12 v-28 a12,12 0 0 1 12,-12 z"
+        android:fillColor="#4FC3F7" />
     <!-- titlebar -->
     <path
-        android:pathData="M24,46 h60"
-        android:strokeColor="#4FC3F7"
-        android:strokeWidth="3"
-        android:strokeAlpha="0.7" />
-    <path android:pathData="M32,40 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
-        android:fillColor="#4FC3F7" android:fillAlpha="0.7" />
-    <path android:pathData="M40,40 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
-        android:fillColor="#4FC3F7" android:fillAlpha="0.7" />
+        android:pathData="M26,40 v0 a12,12 0 0 1 12,-12 h32 a12,12 0 0 1 12,12 v3 h-56 z"
+        android:fillColor="#0A0D12"
+        android:fillAlpha="0.55" />
+    <path android:pathData="M36,35 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0"
+        android:fillColor="#0A0D12" />
+    <path android:pathData="M43,35 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0"
+        android:fillColor="#0A0D12" />
     <!-- prompt  >_  -->
     <path
-        android:pathData="M36,56 l8,7 l-8,7"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4"
+        android:pathData="M43,52 l9,7 l-9,7"
+        android:strokeColor="#0A0D12"
+        android:strokeWidth="7"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
-        android:pathData="M50,70 h12"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4"
+        android:pathData="M58,66 h8"
+        android:strokeColor="#0A0D12"
+        android:strokeWidth="7"
         android:strokeLineCap="round" />
 </vector>
