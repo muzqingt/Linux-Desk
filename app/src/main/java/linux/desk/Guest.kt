@@ -140,27 +140,31 @@ internal object Guest {
         sleep 1
         setsid xfwm4 >/tmp/xfwm4.log 2>&1 &
         sleep 2
-        # xfwm4 4.18.0 (Debian bookworm) ignores tile_on_move as it finds it at
-        # startup: edge tiling only works once the value *changes* while the
-        # window manager is already running, which is why flipping it by hand in
-        # xfwm4-tweaks-settings is what makes it work. Do that here, late enough
-        # that xfwm4 is managing windows and subscribed to the channel.
+        # xfwm4 4.18.0 only wires edge tiling up when tile_on_move changes while
+        # it is running, so flip it here — well after it manages windows — and
+        # keep the whole exchange, errors included, in /root/xdesk-tile.log.
         (
             sleep 8
-            for _ in 1 2; do
-                xfconf-query -c xfwm4 -p /general/tile_on_move -n -t bool -s false >/dev/null 2>&1 \
-                    || xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s false
-                sleep 2
-                xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s true >/dev/null 2>&1
-                sleep 2
-            done
+            log=/root/xdesk-tile.log
             {
-                echo "tile_on_move=${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1)"
-                echo "xfwm4_pids=${'$'}(pgrep -x xfwm4 | tr '\n' ' ')"
-                echo "wm_check=${'$'}(xprop -root _NET_SUPPORTING_WM_CHECK 2>&1 | head -1)"
-                echo "xfconfd=${'$'}(pgrep -x xfconfd | tr '\n' ' ')"
-            } > /root/xdesk-tile.log 2>&1
-            cat /root/xdesk-tile.log
+                echo "bus=${'$'}DBUS_SESSION_BUS_ADDRESS"
+                echo "channel before: ${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1)"
+                for v in false true; do
+                    echo "--- set ${'$'}v (create)"
+                    xfconf-query -c xfwm4 -p /general/tile_on_move -n -t bool -s "${'$'}v" 2>&1
+                    echo "--- set ${'$'}v (update)"
+                    xfconf-query -c xfwm4 -p /general/tile_on_move -t bool -s "${'$'}v" 2>&1
+                    sleep 2
+                    echo "channel now: ${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1)"
+                done
+                echo "--- xfconf-query --version: ${'$'}(xfconf-query --version 2>&1 | head -1)"
+                echo "--- xfwm4: ${'$'}(pgrep -ax xfwm4 | tr '\n' ';')"
+                echo "--- xfconfd: ${'$'}(pgrep -ax xfconfd | tr '\n' ';')"
+                echo "--- wm: ${'$'}(xprop -root _NET_SUPPORTING_WM_CHECK 2>&1 | head -1)"
+                echo "--- config file: ${'$'}(grep -c tile_on_move /root/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>&1)"
+                echo "--- config value: ${'$'}(grep -o 'tile_on_move[^/]*' /root/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml 2>&1 | head -1)"
+            } > "${'$'}log" 2>&1
+            cat "${'$'}log"
         ) &
         setsid xfdesktop >/tmp/xfdesktop.log 2>&1 &
         sleep 1
