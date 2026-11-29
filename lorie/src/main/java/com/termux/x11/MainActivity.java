@@ -420,7 +420,13 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        relaunchAsTaggedIfNeeded(intent, false);
+        // linux.desk: the launcher restarts the X server and then brings this
+        // activity back to the front. Without this the LorieView kept the dead
+        // server's native context and the screen stayed black forever.
+        if (intent != null && intent.getBooleanExtra("xdesk_restart", false))
+            recreate();
+        else
+            relaunchAsTaggedIfNeeded(intent, false);
     }
 
     @Override

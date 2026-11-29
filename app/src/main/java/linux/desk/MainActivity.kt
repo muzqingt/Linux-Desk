@@ -44,6 +44,14 @@ class MainActivity : Activity() {
     private companion object {
         /** Version of assets/rootfs.bin; see ensureRootfs(). */
         const val ROOTFS_VERSION = "3"
+
+        /**
+         * Bumped by every boot. A boot thread survives its Activity (and keeps a
+         * session running) until something kills that session, so an old thread
+         * would happily start a second desktop after a newer one cleaned up.
+         */
+        @Volatile
+        var bootGeneration = 0
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,7 +85,9 @@ class MainActivity : Activity() {
             killStaleProcesses()
             ensurePrefix()
             ensureRootfs()
+            val generation = ++bootGeneration
             repeat(2) { attempt ->
+                if (generation != bootGeneration) return
                 if (attempt > 0) {
                     log("重试第 $attempt 次：先清理上一次启动留下的进程")
                     killStaleProcesses()
@@ -201,7 +211,12 @@ class MainActivity : Activity() {
         runCatching {
             startActivity(
                 Intent().setClassName(packageName, "com.termux.x11.MainActivity")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    .putExtra("xdesk_restart", true)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                            or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    ),
             )
         }
         val tmp = File(prefix, "tmp")
