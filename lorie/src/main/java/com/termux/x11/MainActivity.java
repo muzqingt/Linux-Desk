@@ -328,6 +328,9 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.preferences_button).setOnClickListener((l) -> startActivity(new Intent(this, LoriePreferences.class) {{ setAction(Intent.ACTION_MAIN); }}));
         findViewById(R.id.help_button).setOnClickListener((l) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/termux/termux-x11/blob/master/README.md#running-graphical-applications"))));
         findViewById(R.id.exit_button).setOnClickListener((l) -> finish());
+        // If the X server never comes up the screen stays black with no way back,
+        // so the "no server signal" badge doubles as an exit button.
+        findViewById(R.id.no_server_signal).setOnClickListener((l) -> finish());
         findViewById(R.id.displays_button).setOnClickListener((l) -> showDisplaysDialog());
 
         LorieView lorieView = findViewById(R.id.lorieView);
@@ -1044,6 +1047,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public boolean handleKey(KeyEvent e) {
+        // linux.desk: Back is the only way out of a fullscreen X screen. Forwarding
+        // it to the guest (it maps to Escape) left the activity with no exit at all.
+        if (e.getKeyCode() == KEYCODE_BACK)
+            return false;
         if (filterOutWinKey && (e.getKeyCode() == KEYCODE_META_LEFT || e.getKeyCode() == KEYCODE_META_RIGHT || e.isMetaPressed()))
             return false;
         return mLorieKeyListener.onKey(getLorieView(), e.getKeyCode(), e);

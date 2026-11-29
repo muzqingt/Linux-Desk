@@ -315,7 +315,7 @@
         android:paddingHorizontal="20dp"
         android:paddingVertical="10dp"
         android:background="@drawable/no_server_signal_background"
-        android:clickable="false"
+        android:clickable="true"
         android:focusable="false"
         android:text="@string/no_server_signal"
         android:textColor="#FFFFFF"
