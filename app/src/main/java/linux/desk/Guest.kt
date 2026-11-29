@@ -95,6 +95,14 @@ internal object Guest {
     val INSTALL_SH: String = """
         set -e
         cd /
+        # snapd cannot work here: its postinst needs CAP_SETFCAP (real root) and
+        # a running systemd, so it leaves dpkg half-configured and breaks every
+        # later apt call. Ubuntu's chromium/firefox are snap transitional
+        # packages, so pin snapd out and let such installs fail fast with a
+        # clear message. Native browsers: epiphany-browser, falkon, qutebrowser.
+        mkdir -p /etc/apt/preferences.d
+        printf 'Package: snapd\nPin: release a=*\nPin-Priority: -10\n' \
+            > /etc/apt/preferences.d/no-snap.pref
         apt-get update
         # Install *with* Recommends: Debian/Ubuntu put parts of the desktop
         # there (the xfconf daemon, themes, icon caches). Skipping them gives a

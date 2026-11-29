@@ -94,6 +94,7 @@ vendored manifest) hands to the display Activity.
 | `xfconfd` is not on `PATH` and has only `--version/--backends/--daemon` | Passing `--debug` makes it exit instantly; without the daemon the panel reports "channel contains no properties", "Failed to store the number of panels" and falls back to a 280x50 bar. |
 | Install XFCE **with** Recommends | `xfconf` (the daemon), themes and icon caches live there; `--no-install-recommends` yields a desktop that cannot read or store its own settings. |
 | Never `pgrep/pkill -f <pattern>` with a pattern that appears in the script | It matches the script's own `sh -c` argument: `pgrep` skipped starting dbus, `pkill` killed the session (rc=143). |
+| No snap packages in the guest | `snapd`'s postinst needs `CAP_SETFCAP` (real root) and a running systemd; it fails and leaves dpkg half-configured. Ubuntu 24.04's `chromium`/`firefox` are snap transitional packages, so a `no-snap.pref` pin is installed and native browsers (`epiphany-browser`, `falkon`, `qutebrowser`) are the options — or a Debian rootfs, where both are real debs. |
 | `xfce4-session` is not used | Its children do not come up in this environment; the components are started directly, and the shell lives on `sleep infinity` because X resets when the last client goes. |
 
 ## Milestones
