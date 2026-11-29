@@ -421,6 +421,7 @@ class MainActivity : Activity() {
 
     private fun startSession() {
         Guest.ensureAudioConfig(guestRootfs)
+        Guest.ensureNoSandbox(guestRootfs)
         startAudioBridge()
         logStorageState()
         // Bind targets have to exist inside the rootfs.

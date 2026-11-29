@@ -108,6 +108,36 @@ internal object Guest {
         )
     }
 
+    /**
+     * Chromium-based programs cannot bring up either sandbox:
+     *
+     *  - the setuid `chrome-sandbox` helper needs a real uid 0, but /data is
+     *    mounted `nosuid,nodev` and tawcroot only fakes getuid() in libc while
+     *    the kernel still sees the app uid;
+     *  - the fallback, unprivileged user namespaces, is refused outright:
+     *    `unshare -U` returns EINVAL on this kernel/SELinux policy.
+     *
+     * So they all have to run with --no-sandbox. Debian's chromium wrapper
+     * sources every file in /etc/chromium.d, which makes this the one place a
+     * default flag can live; Electron is handled by ELECTRON_DISABLE_SANDBOX in
+     * env() above. Written on every start (like the PulseAudio config) so a
+     * re-extracted rootfs picks it up without touching the image.
+     */
+    fun ensureNoSandbox(rootfs: File) {
+        val dir = File(rootfs, "etc/chromium.d").apply { mkdirs() }
+        File(dir, "99-no-sandbox").writeText(
+            """
+            # linux.desk: neither the setuid helper nor user namespaces work in
+            # this guest, so chromium has to start without its sandbox.
+            # (Same under proot: this is an Android kernel/SELinux limit, not a
+            # tawcroot one.) /dev/shm does not exist on Android either -- if a
+            # page ever dies with a shared-memory error, add
+            # --disable-dev-shm-usage here as well.
+            CHROMIUM_FLAGS="${'$'}CHROMIUM_FLAGS --no-sandbox"
+            """.trimIndent() + "\n",
+        )
+    }
+
     fun env(): Map<String, String> = mapOf(
         // /system/bin last: `am`, `input`, `screencap`, `settings` live there, and
         // keeping it behind the Linux paths means `ls`/`sh`/`tar` stay Debian's.
@@ -129,6 +159,11 @@ internal object Guest {
         // PulseAudio's unix socket cannot carry fds under tawcroot, so the guest
         // talks to its own daemon over loopback TCP.
         "PULSE_SERVER" to "tcp:127.0.0.1:4713",
+        // No sandbox can ever come up here (see ensureNoSandbox()), and Electron
+        // checks this variable before building its command line and appends
+        // --no-sandbox itself (shell/app/electron_main_delegate.cc). That covers
+        // VS Code, Obsidian, Discord and friends without per-app wrappers.
+        "ELECTRON_DISABLE_SANDBOX" to "1",
     )
 
     /** Session bus config: TCP + ANONYMOUS, deliberately (see the class doc).
