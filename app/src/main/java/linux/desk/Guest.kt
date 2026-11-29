@@ -96,18 +96,23 @@ internal object Guest {
         echo "guest install done"
     """.trimIndent()
 
-    /** Session: session bus, input method, then XFCE. */
+    /** Session: session bus, input method, then XFCE.
+     *
+     *  The bus config is written by the Kotlin side (`/tmp/tawc-session.conf` in
+     *  the rootfs) rather than with a heredoc: a heredoc terminator inside a
+     *  Kotlin raw string loses to indentation, sh then swallows the rest of the
+     *  script as heredoc body and exits 0 having done nothing. */
     val SESSION_SH: String = """
+        set -x
         cd /
-        cat > /tmp/tawc-session.conf <<'BUSCONF'
-        ${busConf()}
-        BUSCONF
+        echo "== session start"
+        ls -l /tmp/.X11-unix/ 2>&1
         pgrep -f tawc-session.conf >/dev/null 2>&1 || setsid dbus-daemon --config-file=/tmp/tawc-session.conf --nopidfile --nofork >/tmp/dbus.log 2>&1 &
         sleep 1
         export DBUS_SESSION_BUS_ADDRESS=tcp:host=127.0.0.1,port=$BUS_PORT
         export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
         command -v fcitx5 >/dev/null 2>&1 && setsid fcitx5 -d >/tmp/fcitx5.log 2>&1 &
-        sleep 1
+        echo "== starting xfce4-session"
         exec startxfce4
     """.trimIndent()
 }

@@ -255,11 +255,19 @@ class MainActivity : Activity() {
                     log("guest 里还没装 XFCE，先点 ⑤"); return@execute
                 }
                 log("--- 启动 Debian 桌面会话")
+                writeGuestBusConf(rootfs)
                 runGuest(Guest.SESSION_SH)
             } catch (t: Throwable) {
                 log("启动失败: $t")
             }
         }
+    }
+
+    /** Writes the session bus config into the guest (a heredoc in the script
+     *  does not survive the indentation of a Kotlin raw string). */
+    private fun writeGuestBusConf(rootfs: File) {
+        val tmp = File(rootfs, "tmp").apply { mkdirs() }
+        File(tmp, "tawc-session.conf").writeText(Guest.busConf())
     }
 
     /** Runs [script] inside the guest with `sh -c`, streaming its output. */
@@ -271,7 +279,10 @@ class MainActivity : Activity() {
         argv += listOf("/bin/sh", "-c", script)
         val cmd = Guest.args(binary, guestRootfs(), binds, argv)
         log("tawcroot ${cmd.drop(2).joinToString(" ").take(200)}…")
-        val pb = ProcessBuilder(cmd).redirectErrorStream(true)
+        val rootfs = guestRootfs()
+        // cwd must be inside the rootfs view or the guest's first getcwd(2)
+        // fails (`sh: 0: getcwd() failed`).
+        val pb = ProcessBuilder(cmd).directory(rootfs).redirectErrorStream(true)
         pb.environment().apply {
             put("TMPDIR", File(prefix, "tmp").apply { mkdirs() }.absolutePath)
             remove("LD_PRELOAD")
