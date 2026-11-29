@@ -168,13 +168,12 @@ internal object Guest {
         echo ${'$'}${'$'} > /tmp/xdesk-session.pid
         sleep 1
         setsid dbus-daemon --config-file=/tmp/tawc-session.conf --nopidfile --nofork >/tmp/dbus.log 2>&1 &
-        echo ${'$'}! > /tmp/xd-dbus.pid
         sleep 1
         export DBUS_SESSION_BUS_ADDRESS=tcp:host=127.0.0.1,port=$BUS_PORT
         # xfconfd is not on PATH (Debian keeps it under /usr/lib/<triplet>) and
         # without it the panel cannot read or store its own layout.
         for cand in /usr/libexec/xfconfd /usr/lib/*/xfce4/xfconf/xfconfd /usr/bin/xfconfd; do
-            [ -x "${'$'}cand" ] && { setsid "${'$'}cand" >/tmp/xfconfd.log 2>&1 & echo ${'$'}! > /tmp/xd-xfconfd.pid; break; }
+            [ -x "${'$'}cand" ] && { setsid "${'$'}cand" >/tmp/xfconfd.log 2>&1 & break; }
         done
         sleep 1
         # PulseAudio feeds the app's AudioTrack through a pipe sink (raw PCM in
@@ -228,10 +227,6 @@ internal object Guest {
         setxfwm snap_to_border true
         setxfwm snap_to_windows true
         setxfwm wrap_windows false
-        # Both are needed: borderless_maximize drops the frame, titleless_maximize
-        # drops the title, so a maximized window has no window-manager bar at all.
-        setxfwm borderless_maximize true
-        setxfwm titleless_maximize true
         # xfwm4's compositor probes GLX for vblank when vblank_mode is "auto", and
         # libXlorie's glXChooseFBConfig answers with a value xfwm4 rejects: the
         # server kills the window manager with BadValue, and without a WM xfdesktop
@@ -256,27 +251,6 @@ internal object Guest {
         setsid xfdesktop --disable-wm-check >/tmp/xfdesktop.log 2>&1 &
         sleep 1
         setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
-        # Firefox has no way to ask for undecoration and xfwm4 only honours
-        # _MOTIF_WM_HINTS with that exact property type, so maximise instead:
-        # with titleless_maximize the window manager draws nothing.
-        (
-            seen=""
-            while :; do
-                sleep 5
-                for id in ${'$'}(xprop -root _NET_CLIENT_LIST 2>/dev/null | sed "s/.*#//" | tr "," "\n" | tr -d " "); do
-                    case " ${'$'}seen " in *" ${'$'}id "*) continue ;; esac
-                    cls=${'$'}(xprop -id "${'$'}id" WM_CLASS 2>/dev/null | cut -d= -f2-)
-                    case "${'$'}cls" in
-                        *irefox*|*Navigator*)
-                            seen="${'$'}seen ${'$'}id"
-                            case "${'$'}(xprop -id "${'$'}id" _NET_WM_STATE 2>/dev/null)" in
-                                *MAXIMIZED*) ;;
-                                *) wmctrl -i -r "${'$'}id" -b add,maximized_vert,maximized_horz 2>/dev/null ;;
-                            esac ;;
-                    esac
-                done
-            done
-        ) &
         sleep 2
         echo "桌面已启动"
         sleep infinity

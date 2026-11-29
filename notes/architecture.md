@@ -161,31 +161,3 @@ guest 里的 PulseAudio 用 `module-pipe-sink` 把 PCM 写进 `/tmp/xd-audio`
 | PA 客户端刚认证就被断 | PA 的 unix socket 会传 fd（SCM_RIGHTS），tawcroot 把它弄坏（和 D-Bus 的 SCM_CREDENTIALS 同类） | 客户端走 `module-native-protocol-tcp`（TCP 不传 fd），`PULSE_SERVER=tcp:127.0.0.1:4713` + `~/.config/pulse/client.conf` |
 | 新 PA 的 TCP 模块 bind 失败、客户端连到死掉的旧 PA | 上次的 daemon 还占着 4713 | app 读 PA 自己写的 `tmp/xd-rt/pulse/pid` 杀进程；会话里同样按 pid 文件杀。`/proc` 和 `pkill` 在沙箱里看不到别的进程 |
 | 读到 0 字节、PA 阻塞 | FIFO 被 PA 重建后 app 还握着旧 inode；且阻塞写会卡住整个泵 | `Os.stat().st_ino` 跟 inode（Android 上 `java.nio` 没有 `unix:ino`）；`AudioTrack.WRITE_NON_BLOCKING` + 部分写循环 |
-
-## Firefox 的标题栏
-
-目标：只要 Firefox 自己那条（标签栏），不要 xfwm4 再画一条。查到的三条路：
-
-| 方案 | 结果 |
-| --- | --- |
-| `browser.tabs.inTitlebar=1`（Firefox CSD） | ❌ XFCE 不是 CSD 桌面，Firefox 仍用服务端装饰，反而变成两条 |
-| `xprop -f _MOTIF_WM_HINTS 32c -set ...` | ❌ xprop 只能设 `CARDINAL` 类型，而 xfwm4 用 `XGetWindowProperty(req_type=_MOTIF_WM_HINTS)` 严格匹配类型（`hints.c:147`），类型不符时返回 0 项 → 提示被忽略 |
-| `devilspie2` | ❌ 0.44 只有 `decorate_window()`（无参数、只加装饰），没有 undecorate |
-| **最大化 + `borderless_maximize` + `titleless_maximize`** | ✅ 有效 |
-
-xfwm4 有两个独立开关（`settings.c:735`）：`borderless_maximize`（去边框）和
-`titleless_maximize`（去标题）。**两个都要开**，否则最大化后标题栏仍在。
-会话里用 `wmctrl -i -r <id> -b add,maximized_vert,maximized_horz` 把 Firefox 窗口最大化，
-`_NET_FRAME_EXTENTS` 变成 `0,0,0,0`，标题栏彻底消失。
-
-代价：Firefox 总是全屏（手机上其实是想要的状态）；还原/移动要靠面板的窗口按钮菜单或
-`Alt`+拖拽，因为已经没有标题栏可拖。
-`wmctrl` 目前只装在设备上的 rootfs 里，**重建镜像时要加进包列表**，否则新装环境里
-自动最大化会静默失效（手动拖到顶端最大化仍然有效）。
-
-## 陈旧守护进程（踩过三次）
-
-`/proc` 在沙箱里看不到别的进程（`/proc/<pid>/cmdline: Permission denied`），所以
-`pkill` / `/proc` 扫描都不可靠。PulseAudio、dbus-daemon、xfconfd 都出现过"上一会话的实例
-占着端口/总线名，新实例静默失败"。统一做法：**启动时把自己的 pid 写进 `/tmp/xd-*.pid`，
-下次会话先按这个文件 kill**。
