@@ -1,6 +1,9 @@
 package linux.desk
 
 import android.app.Activity
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -26,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var scroller: ScrollView
     private var x11Process: Process? = null
+    private var audioThread: Thread? = null
     /** Tail of the X server output, dumped when it fails to come up. */
     private val x11Tail = ArrayDeque<String>()
 
@@ -42,6 +46,8 @@ class MainActivity : Activity() {
     private val rootfsStamp: File get() = File(dataRoot, "files/.rootfs-ok")
     private val x11PidFile: File get() = File(dataRoot, "files/x11.pid")
     private val sessionPidFile: File get() = File(guestRootfs, "tmp/xdesk-session.pid")
+    /** PulseAudio writes this itself; /proc cannot be used to find it. */
+    private val pulsePidFile: File get() = File(guestRootfs, "tmp/xd-rt/pulse/pid")
 
     private companion object {
         /** Version of assets/rootfs.bin; see ensureRootfs(). */
@@ -96,6 +102,11 @@ class MainActivity : Activity() {
         try {
             killRecordedPid(x11PidFile, "X 服务器")
             killRecordedPid(sessionPidFile, "会话")
+            // A surviving PulseAudio keeps TCP 4713 and the pipe sink's FIFO, so the
+            // new daemon's TCP module fails to bind and clients talk to the dead one.
+            killRecordedPid(pulsePidFile, "PulseAudio")
+            File(guestRootfs, "tmp/xd-rt").deleteRecursively()
+            File(guestRootfs, "tmp/xd-audio").delete()
             killStaleProcesses()
             ensurePrefix()
             ensureRootfs()
@@ -349,6 +360,8 @@ class MainActivity : Activity() {
 
 
     private fun startSession() {
+        Guest.ensureAudioConfig(guestRootfs)
+        startAudioBridge()
         logStorageState()
         // Bind targets have to exist inside the rootfs.
         for (dir in listOf("system", "apex", "linkerconfig", "product", "system_ext", "vendor", "odm", "sdcard"))
@@ -399,6 +412,110 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         x11Process?.let { runCatching { it.destroy() } }
         super.onDestroy()
+    }
+
+    /**
+     * Plays whatever the guest renders: PulseAudio's pipe sink writes raw
+     * 44.1 kHz stereo s16le into <rootfs>/tmp/xd-audio, and this thread pumps it
+     * into an AudioTrack. No permission is needed for playback.
+     */
+    private fun startAudioBridge() {
+        if (audioThread != null) return
+        audioThread = Thread {
+            val fifo = File(guestRootfs, "tmp/xd-audio")
+            repeat(120) {
+                if (fifo.exists()) return@repeat
+                Thread.sleep(500)
+            }
+            if (!fifo.exists()) {
+                log("音频: FIFO 没有出现（PulseAudio 未启动？）")
+                return@Thread
+            }
+            val track = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build(),
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(44100)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .build(),
+                    )
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(44100 * 4 / 4) // ~250 ms
+                    .build()
+            }.getOrElse {
+                log("音频: AudioTrack 创建失败 ${it.message}")
+                return@Thread
+            }
+            track.play()
+            log("音频: 桥已启动")
+            val buffer = ByteArray(4096)
+            var total = 0L
+            var lastLog = 0L
+            var openIno: Long? = null
+            var fd: java.io.FileDescriptor? = null
+            while (!Thread.currentThread().isInterrupted) {
+                if (!fifo.exists()) {
+                    fd?.let { runCatching { android.system.Os.close(it) } }
+                    fd = null
+                    openIno = null
+                    Thread.sleep(300)
+                    continue
+                }
+                // PulseAudio recreates the FIFO when it restarts; follow the inode.
+                val ino = runCatching {
+                    android.system.Os.stat(fifo.absolutePath).st_ino
+                }.getOrNull()
+                if (ino != openIno) {
+                    fd?.let { runCatching { android.system.Os.close(it) } }
+                    fd = runCatching {
+                        android.system.Os.open(
+                            fifo.absolutePath,
+                            android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_NONBLOCK,
+                            0,
+                        )
+                    }.getOrNull()
+                    openIno = ino
+                    if (fd == null) { Thread.sleep(300); continue }
+                }
+                val read = runCatching { android.system.Os.read(fd!!, buffer, 0, buffer.size) }
+                    .getOrDefault(-1)
+                if (read > 0) {
+                    // Non-blocking: a blocking write here stalls the pump, the pipe
+                    // fills and PulseAudio blocks with it.
+                    var offset = 0
+                    while (offset < read && !Thread.currentThread().isInterrupted) {
+                        val written = track.write(
+                            buffer, offset, read - offset, AudioTrack.WRITE_NON_BLOCKING,
+                        )
+                        if (written <= 0) { Thread.sleep(10); continue }
+                        offset += written
+                    }
+                    total += read
+                    if (total != 0L && lastLog == 0L) {
+                        lastLog = total
+                        log("音频: 收到第一块数据（$read 字节，轨道状态 ${track.playState}）")
+                    } else if (total - lastLog > 1_000_000) {
+                        lastLog = total
+                        log("音频: 已播放 ${total / 1024} KB")
+                    }
+                } else {
+                    // 0 = no writer right now, -1 = error (EAGAIN included)
+                    Thread.sleep(20)
+                }
+            }
+            fd?.let { runCatching { android.system.Os.close(it) } }
+            log("音频: 桥结束，共播放 ${total / 1024} KB")
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }.apply { isDaemon = true; name = "xdesk-audio" }
+        audioThread!!.start()
     }
 
     private fun log(s: String) {

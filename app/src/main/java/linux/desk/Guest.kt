@@ -77,6 +77,37 @@ internal object Guest {
         return cmd
     }
 
+    /**
+     * PulseAudio plumbing: a pipe sink that writes raw PCM into the FIFO the app
+     * turns into an AudioTrack. Written on every start so an older rootfs (or a
+     * wiped /etc) still works.
+     */
+    fun ensureAudioConfig(rootfs: File) {
+        val pulse = File(rootfs, "etc/pulse").apply { mkdirs() }
+        File(pulse, "xd.pa").writeText(
+            """
+            # auth-anonymous: under tawcroot the daemon believes it is root while
+            # SO_PEERCRED reports the real uid, so the default same-user check
+            # drops every client connection.
+            load-module module-native-protocol-unix auth-anonymous=1
+            # The unix socket cannot be used at all here: PulseAudio passes file
+            # descriptors over it (SCM_RIGHTS) and tawcroot mangles that, so every
+            # client dies right after authenticating. Over TCP there is no fd
+            # passing, so this is the protocol the guest actually uses.
+            load-module module-native-protocol-tcp auth-anonymous=1 port=4713 listen=127.0.0.1
+            load-module module-pipe-sink file=/tmp/xd-audio format=s16le rate=44100 channels=2 sink_name=xd
+            set-default-sink xd
+            """.trimIndent() + "\n",
+        )
+        File(pulse, "daemon.conf").writeText("enable-shm = no\n")
+        File(File(rootfs, "root/.config/pulse"), "client.conf").apply { parentFile?.mkdirs() }
+            .writeText("default-server = tcp:127.0.0.1:4713\n")
+        // ALSA-only programs go through PA as well.
+        File(rootfs, "etc/asound.conf").writeText(
+            "pcm.!default { type pulse }\nctl.!default { type pulse }\n",
+        )
+    }
+
     fun env(): Map<String, String> = mapOf(
         // /system/bin last: `am`, `input`, `screencap`, `settings` live there, and
         // keeping it behind the Linux paths means `ls`/`sh`/`tar` stay Debian's.
@@ -95,6 +126,9 @@ internal object Guest {
         // a 2x desktop.
         "XCURSOR_THEME" to "Adwaita",
         "XCURSOR_SIZE" to "48",
+        // PulseAudio's unix socket cannot carry fds under tawcroot, so the guest
+        // talks to its own daemon over loopback TCP.
+        "PULSE_SERVER" to "tcp:127.0.0.1:4713",
     )
 
     /** Session bus config: TCP + ANONYMOUS, deliberately (see the class doc).
@@ -142,6 +176,20 @@ internal object Guest {
             [ -x "${'$'}cand" ] && { setsid "${'$'}cand" >/tmp/xfconfd.log 2>&1 & break; }
         done
         sleep 1
+        # PulseAudio feeds the app's AudioTrack through a pipe sink (raw PCM in
+        # /tmp/xd-audio). The app writes /etc/pulse/xd.pa on every start.
+        # PulseAudio records its own pid; /proc cannot be scanned from inside the
+        # sandbox, so pkill cannot see a daemon from an earlier session.
+        if [ -s /tmp/xd-rt/pulse/pid ]; then
+            kill -9 "${'$'}(cat /tmp/xd-rt/pulse/pid)" 2>/dev/null || true
+            sleep 1
+        fi
+        mkdir -p /tmp/xd-rt && chmod 700 /tmp/xd-rt
+        # A leftover runtime dir makes PulseAudio refuse to start ("daemon already
+        # running"), and a leftover FIFO is the one the app already has open.
+        rm -rf /tmp/xd-rt/pulse /tmp/xd-audio
+        XDG_RUNTIME_DIR=/tmp/xd-rt pulseaudio -n --disable-shm=1 -F /etc/pulse/xd.pa \
+            --daemonize=yes --exit-idle-time=-1 --log-target=file:/tmp/pa.log >/dev/null 2>&1
         # 2x cursor: the pointer is server-drawn, so it needs its own size knob.
         xfconf-query -c xsettings -p /Gtk/CursorThemeName -n -t string -s Adwaita >/dev/null 2>&1 \
             || xfconf-query -c xsettings -p /Gtk/CursorThemeName -t string -s Adwaita >/dev/null 2>&1
