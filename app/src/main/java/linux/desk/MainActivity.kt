@@ -86,29 +86,42 @@ class MainActivity : Activity() {
             ensurePrefix()
             ensureRootfs()
             val generation = ++bootGeneration
-            repeat(2) { attempt ->
+            repeat(3) { attempt ->
                 if (generation != bootGeneration) return
                 if (attempt > 0) {
-                    log("重试第 $attempt 次：先清理上一次启动留下的进程")
+                    log("— 第 ${attempt + 1} 次尝试 —")
                     killStaleProcesses()
-                    Thread.sleep(500)
+                    Thread.sleep(800)
                 }
                 if (!startDisplay()) return@repeat
+                // A black screen looks exactly like "the desktop did not start", and
+                // nothing else notices it: the session keeps running fine while no X
+                // window has ever connected. Tear everything down if that happens, so
+                // the next attempt starts from scratch.
                 Thread {
-                    Thread.sleep(15_000)
-                    val windows = runCatching { com.termux.x11.DisplayWindows.connected() }
-                        .getOrDefault(-1)
-                    if (windows > 0) log("显示已连接（$windows 个窗口）")
-                    else log("警告：X 视图没有连上服务器，画面会是黑的（windows=$windows）")
-                }.start()
-                val started = System.currentTimeMillis()
+                    repeat(20) {
+                        Thread.sleep(1000)
+                        if (generation != bootGeneration) return@Thread
+                        var windows = 0
+                        val lock = Object()
+                        ui.post {
+                            windows = runCatching { com.termux.x11.DisplayWindows.connected() }
+                                .getOrDefault(-1)
+                            synchronized(lock) { lock.notifyAll() }
+                        }
+                        synchronized(lock) { lock.wait(2000) }
+                        if (windows > 0) {
+                            log("显示已连接")
+                            return@Thread
+                        }
+                    }
+                    log("20 秒内没有窗口连上 X 服务器，重启桌面")
+                    killStaleProcesses()
+                }.apply { isDaemon = true }.start()
                 startSession()
-                // The X server resets when its last client disconnects, so a session
-                // that dies immediately takes the display down with it.
-                val lived = System.currentTimeMillis() - started
-                log("会话存活 ${lived / 1000}s")
-                if (lived > 20_000) return
+                log("会话已结束")
             }
+            log("桌面没能启动：三次尝试都失败，请导出日志")
         } catch (t: Throwable) {
             log("失败: ${t.message}")
             log(t.stackTraceToString().lines().take(4).joinToString("\n"))
@@ -213,7 +226,9 @@ class MainActivity : Activity() {
         // The app process can outlive its task, so an old display window may still
         // be alive with a native context pointing at the X server we just killed:
         // startActivity would only bring that black window forward.
-        runCatching { com.termux.x11.DisplayWindows.finishAll() }
+        // Must run on the main thread: the first touch of that class runs its
+        // static initialiser, which creates a Handler.
+        ui.post { runCatching { com.termux.x11.DisplayWindows.finishAll() } }
         Thread.sleep(400)
         val x11Dir = File(prefix, "tmp/.X11-unix").apply { mkdirs() }
         x11Process?.let { runCatching { it.destroy() } }
@@ -324,6 +339,13 @@ class MainActivity : Activity() {
         runCatching {
             val f = File(dataRoot, "files/xdesk.log")
             f.parentFile?.mkdirs()
+            f.appendText(line + "\n")
+        }
+        // And to shared storage: when the desktop never comes up this is the only
+        // copy that is easy to hand over.
+        runCatching {
+            val f = File("/sdcard/Download/xdesk.log")
+            if (f.length() > 2_000_000) f.delete()
             f.appendText(line + "\n")
         }
         // Mirror into the guest so the desktop itself can show it: the guest is

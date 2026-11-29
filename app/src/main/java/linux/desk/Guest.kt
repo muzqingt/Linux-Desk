@@ -137,17 +137,35 @@ internal object Guest {
             xfconf-query -c xfwm4 -p "/general/${'$'}1" -n -t bool -s "${'$'}2" >/dev/null 2>&1 \
                 || xfconf-query -c xfwm4 -p "/general/${'$'}1" -t bool -s "${'$'}2" >/dev/null 2>&1
         }
+        setxfwm_s() {
+            xfconf-query -c xfwm4 -p "/general/${'$'}1" -n -t string -s "${'$'}2" >/dev/null 2>&1 \
+                || xfconf-query -c xfwm4 -p "/general/${'$'}1" -s "${'$'}2" >/dev/null 2>&1
+        }
         setxfwm tile_on_move true
         setxfwm snap_to_border true
         setxfwm snap_to_windows true
         setxfwm wrap_windows false
+        # xfwm4's compositor probes GLX for vblank when vblank_mode is "auto", and
+        # libXlorie's glXChooseFBConfig answers with a value xfwm4 rejects: the
+        # server kills the window manager with BadValue, and without a WM xfdesktop
+        # refuses to start, leaving a black screen with just the panel.
+        setxfwm_s vblank_mode off
         # The panel places itself wrongly if no window manager is up yet.
         setsid xfsettingsd >/tmp/xfsettingsd.log 2>&1 &
         sleep 1
-        setsid xfwm4 >/tmp/xfwm4.log 2>&1 &
+        # Keep a window manager alive: a single crash otherwise costs the whole
+        # desktop, since xfdesktop exits when no WM has registered.
+        (
+            while :; do
+                xfwm4 >>/tmp/xfwm4.log 2>&1
+                echo "xfwm4 exited rc=$?, restarting" >>/tmp/xfwm4.log
+                sleep 2
+            done
+        ) &
         sleep 2
         echo "平铺: tile_on_move=${'$'}(xfconf-query -c xfwm4 -p /general/tile_on_move 2>&1) wrap_windows=${'$'}(xfconf-query -c xfwm4 -p /general/wrap_windows 2>&1)"
-        setsid xfdesktop >/tmp/xfdesktop.log 2>&1 &
+        # --disable-wm-check: show the desktop even if the WM is late or died.
+        setsid xfdesktop --disable-wm-check >/tmp/xfdesktop.log 2>&1 &
         sleep 1
         setsid xfce4-panel >/tmp/xfce4-panel.log 2>&1 &
         sleep 2
