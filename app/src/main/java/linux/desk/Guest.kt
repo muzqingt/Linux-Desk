@@ -155,6 +155,16 @@ internal object Guest {
         cd /
         export XDG_CONFIG_DIRS=/etc/xdg
         export XDG_DATA_DIRS=/usr/local/share:/usr/share
+        # A display manager normally exports this from DesktopNames= in
+        # /usr/share/xsessions/xfce.desktop. We start xfwm4/xfdesktop/panel
+        # ourselves instead of going through xfce4-session + a DM, so nothing
+        # sets it -- and Firefox reads it to decide on window decorations:
+        # without it, nsWindow::GetSystemGtkWindowDecoration() returns
+        # GTK_DECORATION_NONE, which makes SetCustomTitlebar() (i.e.
+        # browser.tabs.inTitlebar) return immediately, so Firefox keeps the
+        # xfwm4 titlebar instead of drawing its own (CSD) one. Any non-empty
+        # value other than "i3" gives GTK_DECORATION_CLIENT.
+        export XDG_CURRENT_DESKTOP=XFCE
         [ -s /etc/machine-id ] || dbus-uuidgen > /etc/machine-id 2>/dev/null || true
         # A previous session may still be running (the app process can die while
         # its children live on), so stop everything this script ever starts.
