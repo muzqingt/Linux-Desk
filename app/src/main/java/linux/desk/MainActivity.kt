@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     /** Extract (first run only), then bring up display and desktop. */
     private fun boot() {
         try {
+            killStaleProcesses()
             ensurePrefix()
             ensureRootfs()
             startDisplay()
@@ -123,6 +124,42 @@ class MainActivity : Activity() {
         log("根文件系统就绪（${guestRootfs}）")
     }
 
+    /**
+     * Killing the app does not kill its children: the X server, tawcroot and the
+     * whole guest session are reparented to init and keep running. They still own
+     * display :0 (the abstract socket cannot be unlinked, so a second server
+     * cannot bind it) and the previous window manager still holds the substructure
+     * redirect, so on the next launch the compositor never comes up. Kill them.
+     */
+    private fun killStaleProcesses() {
+        val rootPath = guestRootfs.absolutePath
+        val myUid = android.os.Process.myUid()
+        val myPid = android.os.Process.myPid()
+        val stale = mutableListOf<Int>()
+        File("/proc").listFiles()?.forEach { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@forEach
+            if (pid == myPid) return@forEach
+            val uid = Regex("(?m)^Uid:\\s+(\\d+)")
+                .find(runCatching { File(dir, "status").readText() }.getOrNull() ?: return@forEach)
+                ?.groupValues?.get(1)?.toIntOrNull()
+            if (uid != myUid) return@forEach
+            val cmdline = runCatching { File(dir, "cmdline").readText() }.getOrNull() ?: ""
+            // A guest process is any of our own processes whose working directory
+            // (or executable path) is inside the rootfs; the X server names itself.
+            val cwd = runCatching { File(dir, "cwd").canonicalPath }.getOrNull() ?: ""
+            val isX11 = cmdline.contains("xdesk-x11") || cmdline.contains("com.termux.x11.CmdEntryPoint")
+            val isGuest = cwd.startsWith(rootPath) || cmdline.contains(rootPath)
+            if (isX11 || isGuest) stale += pid
+        }
+        if (stale.isEmpty()) return
+        log("清理上次的残留进程 ${stale.size} 个")
+        stale.forEach { runCatching { android.os.Process.sendSignal(it, 9) } }
+        repeat(40) { i ->
+            if (stale.none { File("/proc/$it").exists() }) return@repeat
+            Thread.sleep(50)
+        }
+    }
+
     /** A previous run may hold the display: replace our own child and drop the
      *  socket/lock so the new server can bind. */
     private fun startDisplay() {
@@ -171,6 +208,7 @@ class MainActivity : Activity() {
             if (socket.exists()) return
             Thread.sleep(100)
         }
+        log("显示器启动失败：${socket} 未出现（X 服务器日志见上）")
     }
 
     private fun startSession() {
@@ -189,6 +227,11 @@ class MainActivity : Activity() {
             if (line.isNotBlank() && !line.startsWith("+")) log(line)
         }
         log("会话已结束 rc=${proc.waitFor()}")
+    }
+
+    override fun onDestroy() {
+        x11Process?.let { runCatching { it.destroy() } }
+        super.onDestroy()
     }
 
     private fun log(s: String) {
