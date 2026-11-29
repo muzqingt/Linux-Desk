@@ -103,7 +103,7 @@ class MainActivity : Activity() {
                 if (line.isNotBlank()) log("tar: $line")
             }
         }.apply { start() }
-        assets.open("rootfs.tar.gz").use { input ->
+        assets.open("rootfs.bin").use { input ->
             proc.outputStream.use { out -> input.copyTo(out, 1 shl 16) }
         }
         val rc = proc.waitFor()

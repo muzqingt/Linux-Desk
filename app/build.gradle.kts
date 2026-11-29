@@ -18,7 +18,7 @@ android {
     androidResources {
         // The rootfs and prefix are already compressed archives; re-compressing
         // them only burns build time and disk.
-        noCompress += listOf("gz", "zip")
+        noCompress += listOf("bin", "zip", "gz")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

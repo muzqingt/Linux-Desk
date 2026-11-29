@@ -5,7 +5,7 @@ The APK ships everything; nothing is downloaded at runtime.
 | Asset | Size | What it is |
 | --- | --- | --- |
 | `assets/prefix.zip` | 8 MB | Termux bootstrap subset (bash, coreutils, tar, gzip, xkb data, xeyes for smoke tests) — extracted and prefix-rewritten to `/data/data/linux.desk` on first launch |
-| `assets/rootfs.tar.gz` | 345 MB | Debian bookworm arm64 + XFCE 4.18 + xfconf + dbus + Noto CJK + zh_CN locale, tarred with `/root/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml` preseeded so the first launch is already at 2x scaling |
+| `assets/rootfs.bin` | 345 MB (a gzipped tar despite the name) | Debian bookworm arm64 + XFCE 4.18 + xfconf + dbus + Noto CJK + zh_CN locale, tarred with `/root/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml` preseeded so the first launch is already at 2x scaling |
 | `assets/tawcroot` | 114 KB | static fake-chroot runtime (from TAWC, MIT) |
 
 Both archives are gitignored (`notes/offline-assets.md` says how to rebuild them).
@@ -33,13 +33,21 @@ printf '<?xml ...?>\n<channel name="xsettings" version="1.0">\n  <property name=
 
 # 4. prune and pack
 rm -rf <deb>/usr/share/{doc,man,locale}/* <deb>/var/lib/apt/lists/* <deb>/var/cache/apt/* <deb>/var/log/*
-tar -C <deb> -czf app/src/main/assets/rootfs.tar.gz --exclude=./proc --exclude=./sys --exclude=./dev .
+tar -C <deb> -czf app/src/main/assets/rootfs.bin --exclude=./proc --exclude=./sys --exclude=./dev .
 ```
 
 `assets/prefix.zip` is the bootstrap subset packed by the same closure walk used
 earlier (bins + their `NEEDED` libs + `share/xkeyboard-config-2` + a `bin/sh`
 symlink). It must contain `tar` and `gzip`: the app extracts the rootfs with
 them.
+
+## Why `rootfs.bin` and not `rootfs.tar.gz`
+
+aapt2 special-cases a `.gz` asset: it decompresses it and stores it under the
+name without the suffix (`assets/rootfs.tar`, 957 MB), so
+`assets.open("rootfs.tar.gz")` throws `FileNotFoundException` while the APK
+looks fine. A neutral name keeps the archive byte-identical; the app streams it
+into `tar -xz` on stdin, so the extension does not matter.
 
 ## Build note
 

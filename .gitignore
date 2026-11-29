@@ -6,3 +6,4 @@ local.properties
 .kotlin/
 app/src/main/assets/rootfs.tar.gz
 app/src/main/assets/prefix.zip
+app/src/main/assets/rootfs.bin
