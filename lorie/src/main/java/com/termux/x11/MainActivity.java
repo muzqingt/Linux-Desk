@@ -1222,6 +1222,10 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        // linux.desk: upstream swallows Back so it can be forwarded to the
+        // guest, which leaves no way out of a fullscreen X screen. Back now
+        // leaves the desktop and returns to the launcher/log screen.
+        finish();
     }
 
     private static float getSystemDimenFloat(String name, float fallback) {

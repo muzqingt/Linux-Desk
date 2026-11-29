@@ -67,6 +67,10 @@ class MainActivity : Activity() {
             text = "③ 启动 X 桌面（Xlorie）"
             setOnClickListener { startXDesktop() }
         })
+        root.addView(Button(this).apply {
+            text = "查看日志（x11.log 末尾）"
+            setOnClickListener { showLogTail() }
+        })
         setContentView(root)
     }
 
@@ -110,6 +114,11 @@ class MainActivity : Activity() {
                     put("HOME", home.absolutePath)
                     put("PATH", "${prefixDir.absolutePath}/bin:/system/bin:/system/xbin")
                     put("LANG", "C.UTF-8")
+                    // libXlorie probes dirname(TMPDIR)/usr/share/X11/xkb (a chroot
+                    // assumption) and then a list of com.termux paths, none of
+                    // which exist for us; without this it aborts on missing XKB
+                    // data. The tree is part of the bundled prefix.
+                    put("XKB_CONFIG_ROOT", "${prefixDir.absolutePath}/share/xkeyboard-config-2")
                     remove("LD_PRELOAD")
                 }
                 pb.redirectErrorStream(true)
@@ -219,8 +228,24 @@ class MainActivity : Activity() {
         appendLine("解包到本 app 的数据目录并就地重写 /data/data/com.termux 前缀。")
     }
 
-    private fun log(s: String) = ui.post {
-        status.append("\n$s")
+    /** Append to the on-disk log, so nothing is lost when the fullscreen X
+     *  screen takes over the UI. */
+    private val logFile: File get() = File(dataRoot, "files/x11.log")
+
+    private fun log(s: String) {
+        val line = "${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())} $s"
+        runCatching {
+            logFile.parentFile?.mkdirs()
+            logFile.appendText(line + "\n")
+        }
+        ui.post { status.append("\n$s") }
+    }
+
+    private fun showLogTail() {
+        val tail = runCatching {
+            logFile.readLines().takeLast(120).joinToString("\n")
+        }.getOrElse { "读取失败: $it" }
+        status.text = tail
     }
 
     private companion object { const val REQ_ZIP = 1 }
