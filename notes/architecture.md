@@ -146,3 +146,18 @@ frame.
 
 A Termux prefix with XFCE is ~2–2.5 GB; a Debian rootfs adds ~1–1.5 GB. The
 device currently has ~4.5 GB free, so M4 must stay optional and purgeable.
+
+## 音频
+
+guest 里的 PulseAudio 用 `module-pipe-sink` 把 PCM 写进 `/tmp/xd-audio`
+（宿主可见 `<rootfs>/tmp/xd-audio`），app 用 `O_RDONLY|O_NONBLOCK` 读它并写入
+`AudioTrack`（44100/双声道/s16，非阻塞写）。Firefox、paplay 等有 PA 后端的程序
+直接可用；ALSA-only 的程序通过 `/etc/asound.conf` 的 `type pulse` 也走同一条路。
+
+三个必须知道的约束（都在设备上实测过）：
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| PA 客户端刚认证就被断 | PA 的 unix socket 会传 fd（SCM_RIGHTS），tawcroot 把它弄坏（和 D-Bus 的 SCM_CREDENTIALS 同类） | 客户端走 `module-native-protocol-tcp`（TCP 不传 fd），`PULSE_SERVER=tcp:127.0.0.1:4713` + `~/.config/pulse/client.conf` |
+| 新 PA 的 TCP 模块 bind 失败、客户端连到死掉的旧 PA | 上次的 daemon 还占着 4713 | app 读 PA 自己写的 `tmp/xd-rt/pulse/pid` 杀进程；会话里同样按 pid 文件杀。`/proc` 和 `pkill` 在沙箱里看不到别的进程 |
+| 读到 0 字节、PA 阻塞 | FIFO 被 PA 重建后 app 还握着旧 inode；且阻塞写会卡住整个泵 | `Os.stat().st_ino` 跟 inode（Android 上 `java.nio` 没有 `unix:ino`）；`AudioTrack.WRITE_NON_BLOCKING` + 部分写循环 |
