@@ -110,3 +110,51 @@ into `tar -xz` on stdin, so the extension does not matter.
 `./gradlew :app:assembleDebug -Dorg.gradle.jvmargs=-Xmx3g`. `androidResources {
 noCompress += listOf("gz", "zip") }` is already set so the archive is not
 re-compressed.
+
+## Hard links cannot exist in the image (`tawcroot:link:`)
+
+Android's SELinux denies `link()` to `untrusted_app`, so **no** process of ours --
+not Termux, not the app, not a program running inside tawcroot -- can create a
+hard link. Anything that needs one (tar unpacking a `.deb`, `dpkg -i`) fails with
+`Cannot hard link to '...': Permission denied`.
+
+The image was packed from a tree that hit this, so 64 files were placeholder
+symlinks pointing at `tawcroot:link:<inode>` (the target string is lost, the file
+content was never written). One of them, `/usr/bin/perl`, broke the whole
+package manager: debconf's frontend is a perl script, so every postinst that
+sources debconf exited 127, and `dpkg --configure -a` then failed for
+`code`, `openssh-client`, `sshfs`, `kdeconnect`, `debconf` and `man-db`.
+
+Detect with:
+
+```sh
+find / -xdev -lname 'tawcroot:link:*'
+```
+
+Repair, given the package versions recorded in `/var/lib/dpkg/status`:
+
+```sh
+mkdir -p /tmp/fix && cd /tmp/fix
+apt-get download perl-base gzip unzip libgl1-mesa-dri   # only downloads, needs no dpkg
+for d in *.deb; do
+  mkdir -p "x/$d"
+  dpkg-deb --fsys-tarfile "$d" | tar -x --hard-dereference -C "x/$d"   # dereference!
+done
+```
+
+`--hard-dereference` is the point: it writes the shared content once per name
+instead of trying to link. Debian's 48 Mesa `*_dri.so` are all hard links to one
+24 MB gallium binary, so restoring every name would cost ~1 GB; keep `swrast`
+(and symlink `kms_swrast` to it) and drop the hardware drivers this guest cannot
+reach anyway. Restore `perl` + `perl5.36.0`/`unzip` + `zipinfo` as
+file + symlink pairs, then `dpkg --configure -a`.
+
+Repaired 2025-12-01 with perl-base 5.36.0-7+deb12u3, gzip 1.12-1, unzip 6.0-28
+and libgl1-mesa-dri 22.3.6-1+deb12u2: `perl -v`, `gunzip --version`, `unzip -v`,
+`zipinfo -h` and `/usr/share/debconf/frontend` all run, `dpkg --audit` is clean,
+0 dangling links remain. `ROOTFS_VERSION` was deliberately **not** bumped, since
+re-extracting wipes the guest packages an existing install has; the running
+device is repaired in place instead.
+
+Corollary: `apt install` of a package that ships hard links still fails inside the
+guest. Nothing can be done about that from here -- it is the same SELinux rule.
