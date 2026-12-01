@@ -322,8 +322,11 @@ public class MainActivity extends AppCompatActivity {
         instances.put(tag, new WeakReference<>(this));
 
         prefs = app.getPrefs(this);
-        int modeValue = Integer.parseInt(prefs.touchMode.get()) - 1;
-        if (modeValue > 2)
+        // linux.desk: validate against the list itself. The count used to be
+        // hardcoded to 3, so adding a fourth mode silently reset the preference
+        // to "1" on every start.
+        int modeCount = getResources().getStringArray(R.array.touchscreenInputModesValues).length;
+        if (Integer.parseInt(prefs.touchMode.get()) > modeCount)
             prefs.touchMode.put("1");
 
         oldFullscreen = prefs.fullscreen.get();

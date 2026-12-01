@@ -263,7 +263,9 @@ public class LoriePreferences extends AppCompatActivity implements PreferenceFra
         public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
             getPreferenceManager().setPreferenceDataStore(prefs());
 
-            if ((Integer.parseInt(prefs().touchMode.get()) - 1) > 2)
+            // linux.desk: count the list instead of hardcoding 3 (see MainActivity).
+            if (Integer.parseInt(prefs().touchMode.get())
+                    > getResources().getStringArray(R.array.touchscreenInputModesValues).length)
                 prefs().touchMode.put("1");
 
             setPreferencesFromResource(R.xml.preferences, root == null ? "main" : root);

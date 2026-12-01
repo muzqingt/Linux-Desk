@@ -66,13 +66,16 @@ public class TouchInputHandler {
 
     /** Used to set/store the selected input mode. */
     @SuppressWarnings("unused")
-    @IntDef({InputMode.TRACKPAD, InputMode.SIMULATED_TOUCH, InputMode.TOUCH})
+    @IntDef({InputMode.TRACKPAD, InputMode.SIMULATED_TOUCH, InputMode.TOUCH,
+            InputMode.SCROLL_SELECT})
     @Retention(RetentionPolicy.SOURCE)
     public @interface InputMode {
         // Values are starting from 0 and don't have gaps.
         int TRACKPAD = 1;
         int SIMULATED_TOUCH = 2;
         int TOUCH = 3;
+        /** linux.desk: TAWC-style scroll on drag, left button on long press. */
+        int SCROLL_SELECT = 4;
     }
 
     @IntDef({CapturedPointerTransformation.AUTO, CapturedPointerTransformation.NONE, CapturedPointerTransformation.COUNTER_CLOCKWISE, CapturedPointerTransformation.UPSIDE_DOWN, CapturedPointerTransformation.CLOCKWISE})
@@ -423,6 +426,8 @@ public class TouchInputHandler {
             mInputStrategy = new InputStrategyInterface.NullInputStrategy();
         else if (inputMode == InputMode.SIMULATED_TOUCH)
             mInputStrategy = new InputStrategyInterface.SimulatedTouchInputStrategy(mRenderData, mInjector, mActivity);
+        else if (inputMode == InputMode.SCROLL_SELECT)
+            mInputStrategy = new InputStrategyInterface.ScrollSelectInputStrategy(mRenderData, mInjector, mActivity);
         else
             mInputStrategy = new InputStrategyInterface.TrackpadInputStrategy(mInjector);
     }

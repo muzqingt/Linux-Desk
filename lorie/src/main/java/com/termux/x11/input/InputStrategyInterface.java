@@ -279,4 +279,121 @@ public interface InputStrategyInterface {
             }
         }
     }
+
+    /**
+     * linux.desk: TAWC's "Touchpad" semantics, which is the mapping an X11
+     * desktop wants.
+     *
+     * A finger that moves scrolls, with the content following it like in any
+     * touch UI. A finger that stays put for the long-press timeout presses the
+     * left button instead, so the drag that follows selects text or moves a
+     * window and the lift releases it. A tap clicks.
+     *
+     * This is the opposite of {@link SimulatedTouchInputStrategy}, which turns
+     * any drag past the slop into a left-button drag and leaves scrolling to two
+     * fingers. Two- and three-finger gestures are left to the gesture detectors,
+     * which already scroll and right-click respectively.
+     */
+    class ScrollSelectInputStrategy implements InputStrategyInterface {
+        /** Wheel units per screen pixel of finger travel. */
+        private static final float SCROLL_SCALE = 1.0f;
+
+        private final RenderData mRenderData;
+        private final InputEventSender mInjector;
+        private final int mTouchSlop;
+
+        /** Mouse button currently held down by a long press, or BUTTON_UNDEFINED. */
+        private int mHeldButton = InputStub.BUTTON_UNDEFINED;
+        private boolean mScrolling;
+        private boolean mSingleFinger;
+        private float mDownX, mDownY, mLastX, mLastY;
+
+        public ScrollSelectInputStrategy(RenderData renderData, InputEventSender injector,
+                                         Context context) {
+            if (injector == null)
+                throw new NullPointerException();
+            mRenderData = renderData;
+            mInjector = injector;
+            mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        @Override
+        public void onTap(int button) {
+            mInjector.sendMouseClick(button, false);
+        }
+
+        @Override
+        public boolean onPressAndHold(int button, boolean force) {
+            mInjector.sendMouseDown(button, false);
+            mHeldButton = button;
+            mScrolling = false;
+            return true;
+        }
+
+        @Override
+        public void onScroll(float distanceX, float distanceY) {
+            mInjector.sendMouseWheelEvent(distanceX, distanceY);
+        }
+
+        @Override
+        public void onMotionEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    mDownX = mLastX = event.getX();
+                    mDownY = mLastY = event.getY();
+                    mSingleFinger = true;
+                    mScrolling = false;
+                    break;
+
+                case MotionEvent.ACTION_MOVE: {
+                    if (!mSingleFinger || event.getPointerCount() != 1)
+                        break;
+                    float x = event.getX();
+                    float y = event.getY();
+                    if (mHeldButton != InputStub.BUTTON_UNDEFINED) {
+                        // The long press already holds the button: this drag
+                        // selects text or moves a window.
+                        moveCursorToScreenPoint(x, y);
+                        mLastX = x;
+                        mLastY = y;
+                        break;
+                    }
+                    if (!mScrolling) {
+                        if (Math.hypot(x - mDownX, y - mDownY) <= mTouchSlop)
+                            break;
+                        // A moving finger scrolls: never a click, never a drag.
+                        mScrolling = true;
+                    }
+                    // Natural scrolling: the content follows the finger, and
+                    // GestureDetector reports distance the same way round.
+                    mInjector.sendMouseWheelEvent((mLastX - x) * SCROLL_SCALE,
+                                                  (mLastY - y) * SCROLL_SCALE);
+                    mLastX = x;
+                    mLastY = y;
+                    break;
+                }
+
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    mSingleFinger = false;
+                    // fall through
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (mHeldButton != InputStub.BUTTON_UNDEFINED) {
+                        mInjector.sendMouseUp(mHeldButton, false);
+                        mHeldButton = InputStub.BUTTON_UNDEFINED;
+                    }
+                    mScrolling = false;
+                    break;
+
+                default:
+                    break;
+            }
+        }
+
+        private void moveCursorToScreenPoint(float screenX, float screenY) {
+            PointF point = mRenderData.mapScreenPoint(screenX, screenY);
+            if (mRenderData.setCursorPosition(point.x, point.y))
+                mInjector.sendCursorMove((int) point.x, (int) point.y, false);
+        }
+    }
 }
