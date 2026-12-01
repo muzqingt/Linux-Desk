@@ -15,7 +15,7 @@ import java.io.File
  *    client that sends `SCM_CREDENTIALS` fail with EPERM, so nothing may
  *    authenticate by credentials;
  *  - the compositor's X socket is bound at `/tmp/.X11-unix`, the path libxcb
- *    hard-codes for `DISPLAY=:0`.
+ *    hard-codes for a local display.
  */
 internal object Guest {
     const val BUS_PORT = 55558
@@ -138,13 +138,25 @@ internal object Guest {
         )
     }
 
+    /**
+     * Our X display number. **Not 0**: Android's own Xwayland (a system process,
+     * uid 7888) binds the abstract socket `@/tmp/.X11-unix/X0` whenever it runs,
+     * and libxcb tries that abstract name *before* the filesystem socket. A
+     * connect() to someone else's abstract socket fails with EACCES (SELinux),
+     * xcb does not fall back, and every guest client dies with "cannot open
+     * display :0" even though our server is listening on the path socket.
+     * 77 is far from the 0/1/2 that Xwayland and other apps use.
+     */
+    const val DISPLAY_NUM = 77
+    const val DISPLAY = ":$DISPLAY_NUM"
+
     fun env(): Map<String, String> = mapOf(
         // /system/bin last: `am`, `input`, `screencap`, `settings` live there, and
         // keeping it behind the Linux paths means `ls`/`sh`/`tar` stay Debian's.
         "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin",
         "HOME" to "/root",
         "TERM" to "xterm-256color",
-        "DISPLAY" to ":0",
+        "DISPLAY" to DISPLAY,
         // Debian's zh_CN locale is generated in the image, so the desktop comes
         // up in Chinese; LANGUAGE lets gettext fall back to plain "zh".
         "LANG" to "zh_CN.UTF-8",

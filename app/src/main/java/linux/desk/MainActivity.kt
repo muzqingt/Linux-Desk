@@ -267,7 +267,7 @@ class MainActivity : Activity() {
     /**
      * Killing the app does not kill its children: the X server, tawcroot and the
      * whole guest session are reparented to init and keep running. They still own
-     * display :0 (the abstract socket cannot be unlinked, so a second server
+     * the display (the abstract socket cannot be unlinked, so a second server
      * cannot bind it) and the previous window manager still holds the substructure
      * redirect, so on the next launch the compositor never comes up. Kill them.
      */
@@ -337,8 +337,8 @@ class MainActivity : Activity() {
         val x11Dir = File(prefix, "tmp/.X11-unix").apply { mkdirs() }
         x11Process?.let { runCatching { it.destroy() } }
         x11Process = null
-        File(x11Dir, "X0").delete()
-        File(prefix, "tmp/.X0-lock").delete()
+        File(x11Dir, "X${Guest.DISPLAY_NUM}").delete()
+        File(prefix, "tmp/.X${Guest.DISPLAY_NUM}-lock").delete()
         runCatching {
             startActivity(
                 Intent().setClassName(packageName, "com.termux.x11.MainActivity")
@@ -356,7 +356,7 @@ class MainActivity : Activity() {
         // is unreliable from the app's SELinux domain.
         val x11Args = listOf(
             "/system/bin/app_process", "-Xnoimage-dex2oat", "/",
-            "--nice-name=xdesk-x11", "com.termux.x11.CmdEntryPoint", ":0",
+            "--nice-name=xdesk-x11", "com.termux.x11.CmdEntryPoint", Guest.DISPLAY,
         )
         val pb = ProcessBuilder(
             "/system/bin/sh", "-c",
@@ -387,7 +387,7 @@ class MainActivity : Activity() {
         x11Process = proc
         io.execute { proc.inputStream.bufferedReader().forEachLine { if (it.isNotBlank()) log("x11: $it") } }
         // Wait for the listening socket before starting clients.
-        val socket = File(x11Dir, "X0")
+        val socket = File(x11Dir, "X${Guest.DISPLAY_NUM}")
         repeat(60) {
             if (socket.exists()) return true
             Thread.sleep(100)
