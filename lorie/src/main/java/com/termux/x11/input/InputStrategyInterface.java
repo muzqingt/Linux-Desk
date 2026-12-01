@@ -343,6 +343,12 @@ public interface InputStrategyInterface {
                     mDownY = mLastY = event.getY();
                     mSingleFinger = true;
                     mScrolling = false;
+                    // Put the pointer where the finger landed, like TAWC's
+                    // touchpad_down() does. Without this a tap (and a two-finger
+                    // right click) acts wherever the pointer happened to be left,
+                    // and in this mode there is no other way to place it: a drag
+                    // scrolls and only a long press moves the pointer.
+                    moveCursorToScreenPoint(mDownX, mDownY);
                     break;
 
                 case MotionEvent.ACTION_MOVE: {
