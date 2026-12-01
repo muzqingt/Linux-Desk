@@ -186,6 +186,11 @@ internal object Guest {
   <listen>tcp:host=127.0.0.1,port=$BUS_PORT</listen>
   <auth>ANONYMOUS</auth>
   <allow_anonymous/>
+  <!-- Without this, dbus-daemon cannot start any service on demand: the 15
+       .service files in /usr/share/dbus-1/services (a11y, gvfs, dconf,
+       kdeconnectd, portals) sit unused and every client sees
+       "The name org.X was not provided by any .service files". -->
+  <standard_session_servicedirs/>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
     <allow eavesdrop="true"/>
