@@ -698,7 +698,13 @@ public class TouchInputHandler {
             }
 
 
-            if (pointerCount >= 3 && !mSwipeCompleted) {
+            // linux.desk: in the two-finger-control mode the swipe action moves to
+            // two fingers -- scrolling there is a one-finger gesture, so two
+            // fingers are free, and a three-finger gesture is awkward to hit on a
+            // phone. Every other mode keeps three.
+            int swipePointerCount =
+                    mInputStrategy instanceof InputStrategyInterface.ScrollSelectInputStrategy ? 2 : 3;
+            if (pointerCount >= swipePointerCount && !mSwipeCompleted) {
                 // Note that distance values are reversed. For example, dragging a finger in the
                 // direction of increasing Y coordinate (downwards) results in distanceY being
                 // negative.
