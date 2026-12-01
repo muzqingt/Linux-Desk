@@ -217,6 +217,11 @@ internal object Guest {
         # xfwm4 titlebar instead of drawing its own (CSD) one. Any non-empty
         # value other than "i3" gives GTK_DECORATION_CLIENT.
         export XDG_CURRENT_DESKTOP=XFCE
+        # Qt, portals and at-spi expect a private runtime dir; without it they
+        # fall back to /tmp/runtime-root and print QStandardPaths warnings. Must
+        # be mode 700 and owned by us, or they refuse to use it.
+        export XDG_RUNTIME_DIR=/tmp/xd-rt
+        mkdir -p /tmp/xd-rt && chmod 700 /tmp/xd-rt
         [ -s /etc/machine-id ] || dbus-uuidgen > /etc/machine-id 2>/dev/null || true
         # A previous session may still be running (the app process can die while
         # its children live on), so stop everything this script ever starts.
